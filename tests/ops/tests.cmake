@@ -33,6 +33,7 @@ set(ninfer_op_tests
   scatter
   scatter_bf16_batch
   target_logprobs
+  top_probability
   read_through
   position)
 foreach(op IN LISTS ninfer_op_tests)

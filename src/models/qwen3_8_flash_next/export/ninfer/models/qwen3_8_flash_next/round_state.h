@@ -14,7 +14,7 @@ namespace ninfer::ops { struct ActivationDevice; }
 
 namespace ninfer::models::qwen3_8_flash_next {
 
-inline constexpr std::uint32_t kMtpDecodeMaximumDrafts    = 7;
+inline constexpr std::uint32_t kMtpDecodeMaximumDrafts    = 15;
 inline constexpr std::uint32_t kMtpDecodeMaximumWidth     = kMtpDecodeMaximumDrafts + 1;
 
 struct RoundStateSpec {
@@ -60,6 +60,8 @@ struct MtpDecodeIngress {
     std::array<std::int32_t, kMaximumConcurrency> state_destination_slots{};
     std::array<std::int32_t, kMaximumConcurrency> rope_deltas{};
     std::array<ops::SamplingConfig, kMaximumConcurrency> sampling{};
+    // Each row's joint acceptance threshold of the device draft stop (confidence windows only).
+    std::array<float, kMaximumConcurrency> draft_thresholds{};
 };
 
 struct MtpDecodeEgress {
@@ -69,6 +71,10 @@ struct MtpDecodeEgress {
     // Step-major: all B rows for proposal step 0, followed by all B rows for step 1, etc.
     std::array<TokenId, kMaximumConcurrency * kMtpDecodeMaximumDrafts> next_drafts{};
     std::array<std::int32_t, kMaximumConcurrency> next_extents{};
+    // The draft head's softmax probability of each next draft, in the next_drafts layout.
+    std::array<float, kMaximumConcurrency * kMtpDecodeMaximumDrafts> next_draft_probabilities{};
+    // Drafts that exist after a round with the device draft stop; later ones are stale.
+    std::array<std::int32_t, kMaximumConcurrency> next_draft_produced{};
 };
 
 struct OrdinaryDecodeStateLayout {
@@ -185,6 +191,11 @@ struct MtpDecodeState {
     Tensor accepted_drafts;
     Tensor next_drafts;
     Tensor next_extents;
+    Tensor next_draft_probabilities;
+    Tensor next_draft_produced;
+    Tensor draft_threshold;
+    // Drafts the round proposes for the next one; at least the verified draft count.
+    std::uint32_t proposal_window = 0;
     Tensor verify_ids;
     Tensor target_positions;
     Tensor target_argmax;
@@ -209,7 +220,8 @@ struct MtpDecodeState {
 
     MtpDecodeState() = default;
     MtpDecodeState(DeviceSpan backing, const MtpDecodeStateLayout& layout,
-                   std::uint32_t batch_capacity, std::uint32_t draft_window);
+                   std::uint32_t batch_capacity, std::uint32_t draft_window,
+                   std::uint32_t proposal_window = 0);
 };
 
 struct RoundState {

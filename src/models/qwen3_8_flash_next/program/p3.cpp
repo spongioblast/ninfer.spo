@@ -1,9 +1,17 @@
 #include "models/qwen3_8_flash_next/program/p3.h"
 
+#include "core/runtime_options.h"
+#include "ninfer/ops/read_through.h"
+
+#include <cstddef>
+#include <string>
+
 namespace ninfer::models::qwen3_8_flash_next::detail::qwen3_8_flash_next_125b_a6b_runtime {
 
-P3Program::P3Program(const LoadedModelData& model_in, const SequencePlanImpl& plan, DeviceContext& device_in)
-    : model(model_in), device(device_in), capacity(plan.capacity),
+P3Program::P3Program(const LoadedModelData& model_in, const SequencePlanImpl& plan,
+                     DeviceContext& device_in,
+                     const ::ninfer::artifact::MaterializedArtifact* weights_in)
+    : model(model_in), weights(weights_in), device(device_in), capacity(plan.capacity),
       kv_capacity(plan.kv_capacity), prefill_chunk(plan.prefill_chunk),
       proposal_head(plan.proposal_head), workspace_plan(plan.workspace),
       graph_allowance_bytes(plan.graph_allowance_bytes),
@@ -21,6 +29,16 @@ P3Program::P3Program(const LoadedModelData& model_in, const SequencePlanImpl& pl
     backend = plan.speculative_backend;
     draft_window = plan.draft_window;
     minimum_draft_window = plan.minimum_draft_window;
+    batched_draft_window = minimum_draft_window == draft_window
+                               ? draft_window
+                               : std::min(draft_window, kDefaultAdaptiveMtpDraftWindow);
+    draft_confidence         = plan.draft_confidence;
+    adaptive_minimum_window =
+        draft_confidence > 0.0F ? std::min(kAdaptiveMtpMinimumDraftTokens, draft_window)
+                                : minimum_draft_window;
+    if (const std::string& trace = runtime_switches().draft_trace; !trace.empty()) {
+        draft_trace = std::fopen(trace.c_str(), "a");
+    }
     if (model.weight_bytes == 0) {
         throw std::invalid_argument("Flash-Next model view has no owning weight arena");
     }
@@ -81,6 +99,7 @@ P3Program::P3Program(const LoadedModelData& model_in, const SequencePlanImpl& pl
 P3Program::~P3Program() {
     if (device.stream != nullptr) { (void)cudaStreamSynchronize(device.stream); }
     qwen3_8_flash_next::detail::reset_prefill_graphs();
+    if (draft_trace != nullptr) { std::fclose(draft_trace); }
 }
 
 P3Program::Request P3Program::plan_request(const qwen3_8_flash_next::PreparedPromptData& prompt,
@@ -255,8 +274,8 @@ P3Program::Step P3Program::advance_prefill(runtime::TokenMaskProvider* masks) {
                                    lane().mtp_extent * sizeof(TokenId), cudaMemcpyDeviceToHost,
                                    device.stream));
         lane().draft_count = lane().mtp_extent;
-    }
-    device.synchronize();
+        lane().draft_probabilities_valid = false;
+    }    device.synchronize();
     const TokenId token = *static_cast<TokenId*>(round_host.data());
     if (token < 0 || token >= TextConfig::token_domain) {
         throw std::runtime_error("prefill sampled a token outside the model domain");
@@ -702,6 +721,31 @@ schedule::OrdinaryBatchContext P3Program::make_decode() {
             *ordinary_egress,
             state_images->continuation_hidden_store(),
             &*flash_decode_ple};
+}
+
+bool P3Program::keep_awake_burst(std::chrono::microseconds budget,
+                                 const std::function<bool()>& stop) {
+    const auto* base =
+        weights == nullptr ? nullptr : static_cast<const std::byte*>(weights->device_base());
+    const std::size_t total = weights == nullptr ? 0 : weights->device_used() & ~std::size_t{15};
+    if (base == nullptr || total == 0 || (reinterpret_cast<std::uintptr_t>(base) & 15U) != 0) {
+        return false;
+    }
+    if (!awake_sink) {
+        awake_sink.emplace(sizeof(std::uint32_t));
+        awake_sink->fill(0);
+    }
+    constexpr std::size_t kPiece = std::size_t{64} << 20; // longest a request waits for one piece
+    const auto started           = std::chrono::steady_clock::now();
+    while (!stop() && std::chrono::steady_clock::now() - started < budget) {
+        if (awake_cursor >= total) { awake_cursor = 0; }
+        const std::size_t bytes = std::min(kPiece, total - awake_cursor);
+        ops::read_through(base + awake_cursor, bytes, static_cast<std::uint32_t*>(awake_sink->p),
+                          device.stream);
+        CUDA_CHECK(cudaStreamSynchronize(device.stream));
+        awake_cursor += bytes;
+    }
+    return true;
 }
 
 } // namespace ninfer::models::qwen3_8_flash_next::detail::qwen3_8_flash_next_125b_a6b_runtime

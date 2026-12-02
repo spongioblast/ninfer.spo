@@ -159,11 +159,14 @@ void ordinary_decode_batch(OrdinaryBatchContext& state, std::int32_t batch_size,
 
 // Executes one exact-B MTP verification/alignment/proposal transaction. Each row may carry a
 // different current and next proposal extent while the model traversal remains batched.
+// `proposal` drafts (at least k) are proposed for the next round. A gated capture stops drafting
+// on device once no row's drafts stay confident.
 void capture_mtp_decode_batch(MtpBatchContext& state, std::int32_t batch_size, std::uint32_t k,
-                              MtpCausalAttentionEnvelopes envelopes,
-                              DecodeGraphDefinition& definition);
+                              std::uint32_t proposal, MtpCausalAttentionEnvelopes envelopes,
+                              DecodeGraphDefinition& definition, bool gated = false);
 void mtp_decode_batch(MtpBatchContext& state, std::int32_t batch_size, std::uint32_t k,
-                      MtpCausalAttentionEnvelopes envelopes, DecodeGraphExecutable* executable);
+                      std::uint32_t proposal, MtpCausalAttentionEnvelopes envelopes,
+                      DecodeGraphExecutable* executable);
 
 } // namespace
   // ninfer::models::qwen3_8_flash_next::detail::qwen3_8_flash_next_125b_a6b_runtime::schedule

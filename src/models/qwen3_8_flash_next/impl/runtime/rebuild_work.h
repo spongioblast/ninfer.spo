@@ -40,10 +40,13 @@ inline std::optional<std::uint32_t> rewrite_split_after(std::span<const std::uin
     return end == cursor ? first : end;
 }
 
-// Every rewrite frontier is honoured. The old tail-only measurement changed tokens and stayed off.
+// The rewrite frontiers a prefill splits at: all of them, or only the last `tail` (the turns a
+// warm continuation is most likely to meet). Older history then runs in full chunks, which is
+// faster but not bit-identical to the passes the live session ran.
 inline std::span<const std::uint32_t> honoured_rewrite_frontiers(
-    std::span<const std::uint32_t> frontiers) {
-    return frontiers;
+    std::span<const std::uint32_t> frontiers, std::uint32_t tail) {
+    if (tail == 0 || frontiers.size() <= tail) { return frontiers; }
+    return frontiers.last(tail);
 }
 
 inline void include_rebuild_boundary(std::uint32_t& tail_begin, std::uint32_t boundary,

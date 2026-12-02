@@ -33,6 +33,7 @@ int main() {
     failures += check(defaults.allow_prefix_reuse, "prefix reuse is not enabled by default");
     failures +=
         check(!defaults.preserve_thinking, "thinking history is unexpectedly preserved by default");
+    failures += check(!defaults.stream_tool_calls, "tool-call streaming is on by default");
     failures += check(!defaults.enable_vision, "Vision is not disabled by default");
     failures += check(defaults.request_log_jsonl.empty(),
                       "request JSONL logging is not disabled by default");
@@ -418,6 +419,12 @@ int main() {
     failures +=
         check(serve_usage_text("ninfer-serve").find("--preserve-thinking") != std::string::npos,
               "serve help omits --preserve-thinking");
+    failures +=
+        check(serve_usage_text("ninfer-serve").find("--stream-tool-calls") != std::string::npos,
+              "serve help omits --stream-tool-calls");
+    const ServeOptions streamed_tools =
+        parse({"ninfer-serve", "model.ninfer", "--stream-tool-calls"});
+    failures += check(streamed_tools.stream_tool_calls, "--stream-tool-calls was not stored");
     failures += check(serve_usage_text("ninfer-serve").find("--default-thinking-budget") !=
                           std::string::npos,
                       "serve help omits --default-thinking-budget");
@@ -477,6 +484,89 @@ int main() {
     }
     failures += check(!secret_present, "startup argv retained the API key");
     failures += check(redaction_present, "startup argv omitted the API-key redaction marker");
+
+    const auto awake_defaults = parse({"ninfer-serve", "model.ninfer"});
+    failures += check(awake_defaults.keep_awake_after_ms == 0 &&
+                          awake_defaults.keep_awake_every_ms == 500 &&
+                          awake_defaults.keep_awake_burst_ms == 30 &&
+                          awake_defaults.speculative.draft_window == 0 &&
+                          awake_defaults.context_cache.rewrite_tail_frontiers == 0,
+                      "keep-awake, draft window, and rewrite tail defaults changed");
+    const auto awake = parse({"ninfer-serve", "model.ninfer", "--keep-awake-after-ms", "60000",
+                              "--keep-awake-every-ms", "250", "--keep-awake-burst-ms", "40"});
+    failures += check(awake.keep_awake_after_ms == 60000 && awake.keep_awake_every_ms == 250 &&
+                          awake.keep_awake_burst_ms == 40,
+                      "keep-awake flags did not reach serving options");
+    bool awake_rejected = false;
+    try {
+        (void)parse({"ninfer-serve", "model.ninfer", "--keep-awake-after-ms", "600001"});
+    } catch (const std::invalid_argument&) { awake_rejected = true; }
+    failures += check(awake_rejected, "--keep-awake-after-ms accepted a value past 600000");
+    bool every_rejected = false;
+    try {
+        (void)parse({"ninfer-serve", "model.ninfer", "--keep-awake-every-ms", "9"});
+    } catch (const std::invalid_argument&) { every_rejected = true; }
+    failures += check(every_rejected, "--keep-awake-every-ms accepted a value below 10");
+    bool burst_rejected = false;
+    try {
+        (void)parse({"ninfer-serve", "model.ninfer", "--keep-awake-burst-ms", "0"});
+    } catch (const std::invalid_argument&) { burst_rejected = true; }
+    failures += check(burst_rejected, "--keep-awake-burst-ms accepted 0");
+
+    const auto mtp_fifteen =
+        parse({"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-tokens", "15"});
+    failures += check(!mtp_fifteen.speculative.adaptive_draft_tokens &&
+                          mtp_fifteen.speculative.draft_tokens == 15,
+                      "--draft-tokens 15 did not select a fixed MTP window");
+    bool mtp_sixteen = false;
+    try {
+        (void)parse({"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-tokens", "16"});
+    } catch (const std::invalid_argument&) { mtp_sixteen = true; }
+    failures += check(mtp_sixteen, "--draft-tokens 16 was accepted for MTP");
+    const auto window = parse({"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-tokens",
+                               "auto", "--draft-window", "15"});
+    failures += check(window.speculative.draft_window == 15 && window.speculative.adaptive_draft_tokens &&
+                          window.speculative.draft_confidence > 0.0F,
+                      "--draft-window 15 did not select an adaptive window");
+    bool window_fixed = false;
+    try {
+        (void)parse({"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-tokens", "7",
+                     "--draft-window", "10"});
+    } catch (const std::invalid_argument&) { window_fixed = true; }
+    failures += check(window_fixed, "--draft-window was accepted with a fixed MTP count");
+    bool window_range = false;
+    try {
+        (void)parse({"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-window", "16"});
+    } catch (const std::invalid_argument&) { window_range = true; }
+    failures += check(window_range, "--draft-window accepted a value past 15");
+    bool window_low = false;
+    try {
+        (void)parse({"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-window", "6"});
+    } catch (const std::invalid_argument&) { window_low = true; }
+    failures += check(window_low, "--draft-window accepted a value below 7");
+    bool confidence_off = false;
+    try {
+        (void)parse({"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-confidence", "0",
+                     "--draft-window", "10"});
+    } catch (const std::invalid_argument&) { confidence_off = true; }
+    failures += check(confidence_off, "--draft-window was accepted with confidence 0");
+
+    const auto tail = parse({"ninfer-serve", "model.ninfer", "--rewrite-tail", "12"});
+    failures += check(tail.context_cache.rewrite_tail_frontiers == 12,
+                      "--rewrite-tail did not reach context cache options");
+    bool tail_rejected = false;
+    try {
+        (void)parse({"ninfer-serve", "model.ninfer", "--rewrite-tail", "4097"});
+    } catch (const std::invalid_argument&) { tail_rejected = true; }
+    failures += check(tail_rejected, "--rewrite-tail accepted a value past 4096");
+    const std::string round_two_help = serve_usage_text("ninfer-serve");
+    failures += check(round_two_help.find("--draft-confidence") != std::string::npos &&
+                          round_two_help.find("--draft-window") != std::string::npos &&
+                          round_two_help.find("--keep-awake-after-ms") != std::string::npos &&
+                          round_two_help.find("--keep-awake-every-ms") != std::string::npos &&
+                          round_two_help.find("--keep-awake-burst-ms") != std::string::npos &&
+                          round_two_help.find("--rewrite-tail") != std::string::npos,
+                      "serve help omits a round-two flag");
 
     if (failures == 0) { std::cout << "ok\n"; }
     return failures == 0 ? 0 : 1;

@@ -1,4 +1,5 @@
 #include "models/qwen3_8_flash_next/program/v3_program.h"
+#include "models/qwen3_8_flash_next/impl/runtime/rebuild_work.h"
 #include "models/qwen3_8_flash_next/program/p3.h"
 
 #include <algorithm>
@@ -132,6 +133,7 @@ struct Program::Impl {
     std::uint32_t capacity      = 0;
     std::uint32_t kv_capacity   = 0;
     std::uint32_t prefill_chunk = 1;
+    std::uint32_t rewrite_tail  = 0;
     int device_index            = 0;
     KvCacheStorage kv_cache     = KvCacheStorage::BFloat16;
     struct Live {
@@ -159,9 +161,10 @@ struct Program::Impl {
 
     Impl(const typename ::ninfer::models::qwen3_8_flash_next_125b_a6b::detail::Variant::ModelView& model,
          const qwen3_8_flash_next::detail::SequencePlanImpl<::ninfer::models::qwen3_8_flash_next_125b_a6b::detail::Variant>& plan,
-         DeviceContext& device)
-        : core(model, plan, device), capacity(plan.capacity), kv_capacity(plan.kv_capacity),
+         DeviceContext& device, const ::ninfer::artifact::MaterializedArtifact* weights)
+        : core(model, plan, device, weights), capacity(plan.capacity), kv_capacity(plan.kv_capacity),
           prefill_chunk(plan.prefill_chunk == 0 ? 1 : plan.prefill_chunk),
+          rewrite_tail(plan.context_cache.rewrite_tail_frontiers),
           device_index(device.device),
           // The plan stores BF16 as its key-and-value layout; report the option that chose it.
           kv_cache(plan.kv_storage == KvCacheStorage::BFloat16KeyValue ? KvCacheStorage::BFloat16
@@ -230,6 +233,11 @@ RequestBasePlan::prefix_shortlist_key(std::uint32_t frontier) const noexcept {
     return prefix_key(std::span<const TokenId>(impl_->prompt.token_ids.data(), frontier), frontier);
 }
 
+bool Program::keep_awake_burst(std::chrono::microseconds budget,
+                               const std::function<bool()>& stop) {
+    return impl_->core.keep_awake_burst(budget, stop);
+}
+
 Program::Program(std::unique_ptr<Impl> impl) noexcept : impl_(std::move(impl)) {}
 Program::~Program() = default;
 
@@ -251,7 +259,8 @@ RequestBasePlan Program::plan_request(PreparedPrompt&& prompt,
     const std::uint32_t prompt_tokens = request.summary.prompt_tokens;
     std::vector<std::uint32_t> splits;
     std::vector<std::uint32_t> captures;
-    for (const std::uint32_t frontier : data.identity.rewrite_execution_frontiers) {
+    for (const std::uint32_t frontier : runtime_support::honoured_rewrite_frontiers(
+             data.identity.rewrite_execution_frontiers, impl_->rewrite_tail)) {
         add_frontier(splits, data, frontier, prompt_tokens);
     }
     if (data.identity.rewrite_checkpoint) {
@@ -859,7 +868,8 @@ using detail::qwen3_8_flash_next_125b_a6b_runtime::Variant;
 template <>
 std::unique_ptr<v3::Program> create_v3_program<Variant>(
     const Variant::ModelView& model, Variant::WeightsProfile weights_profile,
-    SequencePlan<Variant>&& plan, DeviceContext& device, const StartupObserver&) {
+    SequencePlan<Variant>&& plan, DeviceContext& device, const StartupObserver&,
+    const ::ninfer::artifact::MaterializedArtifact* weights) {
     if (plan.impl_ == nullptr) { throw std::invalid_argument("sequence plan is empty"); }
     if (plan.impl_->weights_profile != weights_profile) {
         throw std::invalid_argument("loaded model weights profile does not match the sequence plan");
@@ -867,7 +877,7 @@ std::unique_ptr<v3::Program> create_v3_program<Variant>(
     if (plan.impl_->speculative_backend == SpeculativeBackend::DFlash) {
         throw std::logic_error("V3 P4 does not support DFlash");
     }
-    auto impl = std::make_unique<v3::Program::Impl>(model, *plan.impl_, device);
+    auto impl = std::make_unique<v3::Program::Impl>(model, *plan.impl_, device, weights);
     plan.impl_.reset();
     return v3::Program::from_parts(std::move(impl));
 }

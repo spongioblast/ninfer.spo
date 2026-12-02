@@ -626,9 +626,10 @@ void validate_target_options(DeviceContext& device, const EngineOptions& options
     switch (options.speculative.backend) {
     case SpeculativeBackend::None:
         if (options.speculative.draft_tokens != 0 || options.speculative.adaptive_draft_tokens ||
-            options.speculative.proposal_head != ProposalHead::Full) {
+            options.speculative.proposal_head != ProposalHead::Full ||
+            options.speculative.draft_window != 0) {
             throw std::invalid_argument(
-                "disabled speculative decoding requires draft_tokens=0 and the full proposal head");
+                "disabled speculative decoding requires draft_tokens=0, no draft window, and the full proposal head");
         }
         break;
     case SpeculativeBackend::Mtp:
@@ -638,6 +639,16 @@ void validate_target_options(DeviceContext& device, const EngineOptions& options
                       options.speculative.draft_tokens > kMaximumMtpDraftTokens) {
             throw std::invalid_argument("MTP draft window must be adaptive or in [1," +
                                         std::to_string(kMaximumMtpDraftTokens) + "]");
+        }
+        if (options.speculative.draft_window != 0 &&
+            (!options.speculative.adaptive_draft_tokens ||
+             options.speculative.draft_confidence <= 0.0F ||
+             options.speculative.draft_window < kDefaultAdaptiveMtpDraftWindow ||
+             options.speculative.draft_window > kMaximumMtpDraftTokens)) {
+            throw std::invalid_argument(
+                "draft_window requires adaptive MTP with confidence above 0 and a window in [" +
+                std::to_string(kDefaultAdaptiveMtpDraftWindow) + "," +
+                std::to_string(kMaximumMtpDraftTokens) + "]");
         }
         break;
     case SpeculativeBackend::DFlash:
@@ -665,6 +676,7 @@ std::unique_ptr<SequencePlanImpl> build_sequence_candidate(const SequencePlannin
     impl->prefill_chunk       = inputs.prefill_chunk;
     impl->draft_window        = inputs.draft_window;
     impl->minimum_draft_window = inputs.minimum_draft_window;
+    impl->draft_confidence    = inputs.draft_confidence;
     impl->speculative_backend = inputs.speculative_backend;
     impl->proposal_head       = inputs.proposal_head;
     impl->features            = inputs.features;
@@ -718,11 +730,19 @@ make_sequence_planner_impl(DeviceContext& device, const EngineOptions& options,
         .max_concurrency     = options.max_concurrency,
         .prefill_chunk       = std::min(options.prefill_chunk, options.max_context),
         .draft_window        = options.speculative.adaptive_draft_tokens
-                                   ? kMaximumMtpDraftTokens
+                                   ? (options.speculative.draft_window != 0
+                                          ? options.speculative.draft_window
+                                          : kDefaultAdaptiveMtpDraftWindow)
                                    : options.speculative.draft_tokens,
-        .minimum_draft_window = options.speculative.adaptive_draft_tokens
-                                    ? kAdaptiveMtpMinimumDraftTokens
-                                    : options.speculative.draft_tokens,
+        .minimum_draft_window = !options.speculative.adaptive_draft_tokens
+                                    ? options.speculative.draft_tokens
+                                : options.speculative.backend == SpeculativeBackend::Mtp &&
+                                          options.speculative.draft_confidence > 0.0F
+                                    ? 1U
+                                    : kAdaptiveMtpMinimumDraftTokens,
+        .draft_confidence    = options.speculative.backend == SpeculativeBackend::Mtp
+                                   ? std::max(options.speculative.draft_confidence, 0.0F)
+                                   : 0.0F,
         .speculative_backend = options.speculative.backend,
         .kv_storage =
             [](KvCacheStorage requested) {

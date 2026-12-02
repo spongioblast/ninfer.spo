@@ -2,9 +2,35 @@
 
 #include <cuda_runtime.h>
 
+#include <cstddef>
 #include <functional>
+#include <vector>
 
 namespace ninfer {
+
+// Captures one graph in segments joined by IF nodes. The body captures ordinary work on the
+// stream; `begin_if(i)` closes the work captured so far and opens an IF node on handle i, whose
+// value a kernel captured earlier sets with cudaGraphSetConditional; `end_if()` closes it. IF
+// nodes follow each other at the top level and every handle resets to 0 at launch, so a skipped
+// IF node skips the IF nodes after it whose handles are set only inside it.
+class DecodeGraphChain {
+public:
+    [[nodiscard]] cudaGraphConditionalHandle condition(std::size_t index) const;
+    void begin_if(std::size_t index);
+    void end_if();
+
+private:
+    friend class DecodeGraphDefinition;
+    DecodeGraphChain(cudaStream_t stream, cudaGraph_t top, std::size_t conditions);
+    void open_segment();
+    void close_segment();
+
+    cudaStream_t stream_;
+    cudaGraph_t top_;
+    std::vector<cudaGraphConditionalHandle> conditions_;
+    cudaGraphNode_t last_ = nullptr;
+    bool in_if_           = false;
+};
 
 class DecodeGraphDefinition {
 public:
@@ -17,6 +43,9 @@ public:
     DecodeGraphDefinition& operator=(DecodeGraphDefinition&& other) noexcept;
 
     void capture(cudaStream_t stream, const std::function<void()>& body);
+    // Like capture, with `conditions` IF handles the body can gate later work on.
+    void compose(cudaStream_t stream, std::size_t conditions,
+                 const std::function<void(DecodeGraphChain&)>& body);
     [[nodiscard]] bool ready() const noexcept;
     // The captured graph, for the prefill-graph audit comparison. Null before capture.
     [[nodiscard]] cudaGraph_t native_graph() const noexcept { return graph_; }

@@ -168,7 +168,7 @@ int test_cli_contract() {
     failures += expect_throws<std::invalid_argument>(
         [] {
             (void)parse_for_test({"ninfer_bench", "--weights", "model.ninfer", "--spec", "mtp",
-                                  "--draft-tokens", "8"});
+                                  "--draft-tokens", "16"});
         },
         "unsupported MTP window");
     const qb::BenchOptions mtp_default =

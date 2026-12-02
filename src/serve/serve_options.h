@@ -59,12 +59,18 @@ struct ServeOptions {
     std::optional<bool> preserve_thinking;
     std::optional<std::uint32_t> default_thinking_budget;
     int default_max_tokens = kDefaultMaxTokens;
-    bool enable_cors       = false; // send permissive CORS headers for browser UIs
+    bool enable_cors        = false; // send permissive CORS headers for browser UIs
+    bool stream_tool_calls  = false; // Chat Completions streams Flash-Next tool calls
     // Process-level explicit overrides layered between registered model/mode defaults and request
     // fields. An omitted seed is replaced per request with a fresh random seed.
     SamplingOverrides sampling_overrides;
     bool greedy                 = false; // --greedy: force temperature 0 (exact argmax)
     product::LogLevel log_level = product::LogLevel::Info;
+    // 0 does not arm a schedule after a request and does not cancel a manual POST.
+    // A non-zero value re-arms this schedule when a request finishes; a POST replaces it until then.
+    std::uint32_t keep_awake_after_ms = 0;
+    std::uint32_t keep_awake_every_ms = 500;
+    std::uint32_t keep_awake_burst_ms = 30;
 
     // Exact process argv for the server-start record. Secret-bearing option values are redacted
     // while parsing; this is provenance only and never affects execution.

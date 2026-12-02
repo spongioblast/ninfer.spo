@@ -45,7 +45,7 @@ void P3Program::install_request(Request& request) {
     const std::uint32_t budget = request.summary.effective_output_tokens > 1
                                      ? request.summary.effective_output_tokens - 2U
                                      : 0U;
-    lane().mtp_extent = std::min({minimum_draft_window, budget, room});
+    lane().mtp_extent = std::min({adaptive_minimum_window, budget, room});
     const std::uint32_t extent = lane().mtp_extent;
     map_kv(mapped_text);
     const std::uint32_t mtp_tokens = std::min(capacity, prompt_tokens + (extent == 0 ? 0U : extent - 1U));
@@ -187,9 +187,11 @@ std::optional<std::uint64_t> P3Program::park_lane() {
     next.prefill_done = lane().prefill_done;
     next.cursor       = lane().cursor;
     next.kv_tokens    = lane().kv_tokens;
-    next.drafts       = lane().drafts;
-    next.draft_count  = lane().draft_count;
-    next.mtp_extent   = lane().mtp_extent;
+    next.drafts                    = lane().drafts;
+    next.draft_count               = lane().draft_count;
+    next.draft_probabilities       = lane().draft_probabilities;
+    next.draft_probabilities_valid = lane().draft_probabilities_valid;
+    next.mtp_extent                = lane().mtp_extent;
     next.stats        = lane().stats;
     try {
         next.point = seal_lane();
@@ -313,9 +315,11 @@ void P3Program::restore_park(std::uint64_t generation) {
     resume_lane(parked.request, parked.point);
     lane().prefill_done = parked.prefill_done;
     lane().cursor       = parked.cursor;
-    lane().drafts       = parked.drafts;
-    lane().draft_count  = parked.draft_count;
-    lane().mtp_extent   = parked.mtp_extent;
+    lane().drafts                    = parked.drafts;
+    lane().draft_count               = parked.draft_count;
+    lane().draft_probabilities       = parked.draft_probabilities;
+    lane().draft_probabilities_valid = parked.draft_probabilities_valid;
+    lane().mtp_extent                = parked.mtp_extent;
     lane().stats        = parked.stats;
     parked            = {};
 }

@@ -21,14 +21,14 @@ using program::validate_graph_profiles;
 
 inline schedule::MtpCausalAttentionEnvelopes
 mtp_causal_attention_envelopes(std::uint32_t max_frontier, std::uint32_t k,
-                               std::uint32_t capacity) {
+                               std::uint32_t capacity, std::uint32_t proposal = 0) {
     const auto visible = [capacity](std::uint64_t value) {
         return static_cast<std::uint32_t>(std::min<std::uint64_t>(capacity, value));
     };
     schedule::MtpCausalAttentionEnvelopes out;
     out.target_verify = {1, visible(static_cast<std::uint64_t>(max_frontier) + k + 1ULL)};
     out.batch         = out.target_verify;
-    for (std::uint32_t step = 0; step + 1 < k; ++step) {
+    for (std::uint32_t step = 0; step + 1 < std::max(k, proposal); ++step) {
         out.ar[step] = {1, visible(static_cast<std::uint64_t>(max_frontier) + k + step + 2ULL)};
     }
     return out;

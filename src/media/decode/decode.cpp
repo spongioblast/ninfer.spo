@@ -23,6 +23,7 @@ extern "C" {
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -106,6 +107,26 @@ int exif_orientation(std::span<const std::uint8_t> bytes) {
     return 1;
 }
 
+// Content probing can rank a JPEG below MPEG-TS when its leading bytes happen to look like TS
+// packets, so image signatures choose their demuxer instead of letting FFmpeg guess.
+const AVInputFormat* image_demuxer(std::span<const std::uint8_t> bytes) {
+    auto has = [&](std::size_t offset, std::string_view signature) {
+        return bytes.size() >= offset + signature.size() &&
+               std::memcmp(bytes.data() + offset, signature.data(), signature.size()) == 0;
+    };
+    const char* name = nullptr;
+    if (has(0, "\xff\xd8\xff")) {
+        name = "jpeg_pipe";
+    } else if (has(0, "\x89PNG\r\n\x1a\n")) {
+        name = "png_pipe";
+    } else if (has(0, "RIFF") && has(8, "WEBP")) {
+        name = "webp_pipe";
+    } else if (has(0, "GIF87a") || has(0, "GIF89a")) {
+        name = "gif";
+    }
+    return name != nullptr ? av_find_input_format(name) : nullptr;
+}
+
 struct BufferCursor {
     const std::uint8_t* data = nullptr;
     std::size_t size         = 0;
@@ -186,9 +207,10 @@ public:
             }
             format_->pb = io_;
             format_->flags |= AVFMT_FLAG_CUSTOM_IO;
-            AVFormatContext* raw = format_;
-            int rc               = avformat_open_input(&raw, nullptr, nullptr, nullptr);
-            format_              = raw;
+            AVFormatContext* raw         = format_;
+            const AVInputFormat* demuxer = image_demuxer(input);
+            int rc                       = avformat_open_input(&raw, nullptr, demuxer, nullptr);
+            format_                      = raw;
             if (rc < 0) { throw_invalid_media("failed to open media: " + av_error(rc)); }
             if ((rc = avformat_find_stream_info(format_, nullptr)) < 0) {
                 throw_invalid_media("failed to inspect media: " + av_error(rc));

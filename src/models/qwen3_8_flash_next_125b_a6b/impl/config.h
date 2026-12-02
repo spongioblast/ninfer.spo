@@ -57,7 +57,7 @@ struct VisionConfig : qwen3_8_flash_next::VisionBackboneConfig {
 inline constexpr float kAttentionScale                   = 0.0625F;
 inline constexpr float kGdnScale                         = 0.08838834764831845F;
 inline constexpr std::uint32_t kPrefillChunkAlignment    = 128;
-inline constexpr std::uint32_t kMaximumMtpDraftTokens    = 7;
+inline constexpr std::uint32_t kMaximumMtpDraftTokens    = 15;
 inline constexpr std::uint32_t kNativeContext            = 262144;
 
 } // namespace ninfer::models::qwen3_8_flash_next_125b_a6b::detail

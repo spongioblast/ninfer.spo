@@ -101,9 +101,15 @@ int main() {
                       "CLI MTP did not default to the adaptive draft count");
     failures += check(rejects([&] {
                           (void)parse({"ninfer-cli", "model.ninfer", "--prompt", "hello", "--spec",
-                                       "mtp", "--draft-tokens", "8"});
+                                       "mtp", "--draft-tokens", "16"});
                       }),
                       "CLI accepted an unsupported MTP draft count");
+    const ninfer::cli::Options mtp_fifteen =
+        parse({"ninfer-cli", "model.ninfer", "--prompt", "hello", "--spec", "mtp", "--draft-tokens",
+               "15"});
+    failures += check(!mtp_fifteen.speculative.adaptive_draft_tokens &&
+                          mtp_fifteen.speculative.draft_tokens == 15,
+                      "CLI rejected a fixed MTP window of 15");
     for (const auto k : {1U, 2U, 7U, 15U}) {
         const auto dflash2 = parse({"ninfer-cli", "model.ninfer", "--prompt", "hello", "--spec",
                                     "dflash2", "--draft-tokens", std::to_string(k)});

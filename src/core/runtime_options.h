@@ -48,6 +48,11 @@ struct RuntimeSwitches {
     bool expert_adapt = true;
     // Empty disables the route dump. A path appends one line per MoE call.
     std::string routing_dump;
+
+    // Empty disables the draft trace. A path appends one JSON line per verified MTP round.
+    std::string draft_trace;
+    // NINFER_MTP_BATCH_GRAPHS=0 keeps batched MTP rounds eager (diagnostics and A/B only).
+    bool mtp_batch_graphs_off = false;
 };
 
 struct RuntimeSwitchFlags {

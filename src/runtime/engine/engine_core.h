@@ -639,7 +639,9 @@ private:
         if (output.empty() && !timing) { return; }
         if (!request->first_output_timing &&
             std::any_of(output.begin(), output.end(),
-                        [](const auto& delta) { return !delta.text.empty(); })) {
+                        [](const auto& delta) {
+                            return !delta.text.empty() || !delta.tool_calls.empty();
+                        })) {
             if (phase) { phase->checkpoint(); }
             record_first_output(request);
         }
@@ -1111,11 +1113,12 @@ private:
     std::condition_variable queue_cv_;
     // Changed under queue_mutex_; atomic so that a keep-awake burst sees a submit at once.
     std::atomic<std::uint64_t> work_epoch_{0};
-    // Keep-awake, under queue_mutex_. last_work_ is the worker's own.
+    // Keep-awake, under queue_mutex_. last_work_ is the worker's own. awake_epoch_ is atomic so
+    // a burst, which does not hold queue_mutex_, sees a replaced schedule at the next read.
     Clock::time_point awake_until_{};
     std::chrono::milliseconds awake_every_{500};
     std::chrono::milliseconds awake_burst_{30};
-    std::uint64_t awake_epoch_ = 0;
+    std::atomic<std::uint64_t> awake_epoch_{0};
     Clock::time_point last_work_{};
     std::atomic<std::uint64_t> awake_bursts_{0};
     std::deque<std::shared_ptr<Request>> pending_;

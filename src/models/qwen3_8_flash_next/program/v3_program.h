@@ -4,7 +4,9 @@
 #include "models/qwen3_8_flash_next/program/v3_contract.h"
 #include <ninfer/models/qwen3_8_flash_next/frontend.h>
 
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -21,6 +23,10 @@ public:
     ~Program();
 
 #include "program/program_methods.inc"
+
+    // Reads the model's weights on the device for up to `budget` or until `stop()` is true.
+    // False when there are no aligned weights to read.
+    bool keep_awake_burst(std::chrono::microseconds budget, const std::function<bool()>& stop);
 
     void configure_activation(const EngineOptions& options);
     void activate_steering(const qwen3_8_flash_next::SteeringPack* pack);

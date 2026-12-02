@@ -210,17 +210,22 @@ MtpPrefillState::MtpPrefillState(DeviceSpan backing, const MtpPrefillStateLayout
       target_positions(layout.target_positions.bind(backing)) {}
 
 MtpDecodeState::MtpDecodeState(DeviceSpan backing, const MtpDecodeStateLayout& layout,
-                               std::uint32_t batch_capacity, std::uint32_t draft_window) {
+                               std::uint32_t batch_capacity, std::uint32_t draft_window,
+                               std::uint32_t proposal) {
+    if (proposal == 0) { proposal = draft_window; }
     if (batch_capacity == 0 || batch_capacity > kMaximumConcurrency || draft_window == 0 ||
-        draft_window > kMtpDecodeMaximumDrafts) {
+        draft_window > kMtpDecodeMaximumDrafts || proposal < draft_window ||
+        proposal > kMtpDecodeMaximumDrafts) {
         throw std::invalid_argument("MTP decode state dimensions are outside the supported domain");
     }
     static_assert(std::is_standard_layout_v<MtpDecodeIngress>);
     static_assert(std::is_standard_layout_v<MtpDecodeEgress>);
+    proposal_window           = proposal;
     const auto batch          = static_cast<std::int32_t>(batch_capacity);
     const auto drafts         = static_cast<std::int32_t>(draft_window);
+    const auto proposed       = static_cast<std::int32_t>(proposal);
     const auto width          = drafts + 1;
-    const auto steps          = std::max(drafts - 1, 1);
+    const auto steps          = std::max(proposed - 1, 1);
     ingress                   = layout.ingress.bind(backing);
     egress                    = layout.egress.bind(backing);
     const auto ingress_tensor = [&](std::size_t offset, DType dtype,
@@ -263,8 +268,14 @@ MtpDecodeState::MtpDecodeState(DeviceSpan backing, const MtpDecodeStateLayout& l
     accepted_drafts =
         egress_tensor(offsetof(MtpDecodeEgress, accepted_drafts), DType::I32, {batch});
     next_drafts =
-        egress_tensor(offsetof(MtpDecodeEgress, next_drafts), DType::I32, {batch, drafts});
+        egress_tensor(offsetof(MtpDecodeEgress, next_drafts), DType::I32, {batch, proposed});
     next_extents     = egress_tensor(offsetof(MtpDecodeEgress, next_extents), DType::I32, {batch});
+    next_draft_probabilities = egress_tensor(offsetof(MtpDecodeEgress, next_draft_probabilities),
+                                             DType::FP32, {batch, proposed});
+    next_draft_produced =
+        egress_tensor(offsetof(MtpDecodeEgress, next_draft_produced), DType::I32, {batch});
+    draft_threshold =
+        ingress_tensor(offsetof(MtpDecodeIngress, draft_thresholds), DType::FP32, {batch});
     // Width-dependent regions are round-local scratch sized for the configured maximum window. A
     // narrower frame views the leading bytes of each region with its own contiguous geometry.
     const auto narrowed = [&](const TensorRegion& region, int width_dimension) {

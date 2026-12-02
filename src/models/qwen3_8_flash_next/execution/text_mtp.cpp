@@ -24,6 +24,7 @@
 #include "ninfer/ops/silu_mul.h"
 #include "ninfer/ops/softmax_attention.h"
 #include "ninfer/ops/speculative_round.h"
+#include "ninfer/ops/top_probability.h"
 #include "models/qwen3_8_flash_next/execution/text_context_util.h"
 
 #include <cuda_runtime.h>
@@ -310,7 +311,8 @@ void TextContext::mtp_prefill_chunk(const Tensor& ids, const Tensor& hidden,
     return;
 }
 
-void TextContext::proposal_argmax(const Tensor& hidden, Tensor& logits, Tensor& proposal_tokens) {
+void TextContext::proposal_argmax(const Tensor& hidden, Tensor& logits, Tensor& proposal_tokens,
+                                  Tensor* proposal_probabilities) {
     const int T = hidden.ne[1];
     require_tensor_shape(hidden, DType::BF16, {kCfg.hidden, T}, "proposal hidden");
     require_tensor_shape(proposal_tokens, DType::I32, {T}, "proposal tokens");
@@ -331,8 +333,17 @@ void TextContext::proposal_argmax(const Tensor& hidden, Tensor& logits, Tensor& 
             ops::shortlist_exact_argmax(hidden, proposal_logits, Variant::draft_head_valid_rows,
                                         *lm_head_, proposal_head_ids_, candidate_ids,
                                         candidate_scores, proposal_tokens, ctx_.stream);
+            if (proposal_probabilities != nullptr) {
+                ops::shortlist_candidate_probability(candidate_scores, *proposal_probabilities,
+                                                     ctx_.stream);
+            }
         } else {
             ops::argmax(proposal_logits, proposal_tokens, proposal_head_n_, ctx_.stream);
+            // These ids still address proposal_logits rows; remap replaces them next.
+            if (proposal_probabilities != nullptr) {
+                ops::top_probability(proposal_logits, proposal_tokens, proposal_head_n_,
+                                     *proposal_probabilities, ctx_.stream);
+            }
             ops::proposal_remap_token_ids(proposal_tokens, proposal_head_ids_, proposal_head_n_,
                                           ctx_.stream);
         }
@@ -340,6 +351,10 @@ void TextContext::proposal_argmax(const Tensor& hidden, Tensor& logits, Tensor& 
         Tensor output_logits = matrix_window(logits, T);
         ops::linear(hidden, *lm_head_, output_logits, ctx_.stream, bf16_gemm_);
         ops::argmax(output_logits, proposal_tokens, kCfg.token_domain, ctx_.stream);
+        if (proposal_probabilities != nullptr) {
+            ops::top_probability(output_logits, proposal_tokens, kCfg.token_domain,
+                                 *proposal_probabilities, ctx_.stream);
+        }
     }
 }
 
@@ -458,12 +473,13 @@ void TextContext::mtp_forward_decode_batch(
                      nullptr, &flat_predictor_hidden, selected_qsa_indices, reused_qsa_indices);
 }
 
-void TextContext::mtp_propose_batch(const Tensor& hidden, Tensor& logits, Tensor& draft_tokens) {
+void TextContext::mtp_propose_batch(const Tensor& hidden, Tensor& logits, Tensor& draft_tokens,
+                                    Tensor* draft_probabilities) {
     const std::int32_t batch = hidden.ne[1];
     require_tensor_shape(hidden, DType::BF16, {kCfg.hidden, batch}, "MTP proposal batch hidden");
     require_tensor_shape(logits, DType::BF16, {kCfg.vocab, batch}, "MTP proposal batch logits");
     require_tensor_shape(draft_tokens, DType::I32, {batch}, "MTP proposal batch tokens");
-    proposal_argmax(hidden, logits, draft_tokens);
+    proposal_argmax(hidden, logits, draft_tokens, draft_probabilities);
 }
 
 } // namespace ninfer::models::qwen3_8_flash_next::detail::qwen3_8_flash_next_125b_a6b_runtime::schedule

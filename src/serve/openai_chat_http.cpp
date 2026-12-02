@@ -71,7 +71,7 @@ void HttpServer::handle_chat_completions(const httplib::Request& req, httplib::R
             request.generation,
             request.stream ? GenerationConsumerMode::Streaming : GenerationConsumerMode::Aggregate,
             std::move(observation), [&req] { return client_disconnected(req); },
-            session_cache_hints(req));
+            session_cache_hints(req), options_.stream_tool_calls);
     } catch (const ApiException& exception) {
         record_request_rejected(make_request_rejection_log_context(
             req_id, "openai_chat_completions", request.generation, metadata, exception.error()));
@@ -202,6 +202,9 @@ void HttpServer::handle_chat_completions(const httplib::Request& req, httplib::R
                     };
                     output.on_reasoning = [&](const std::string& text) {
                         render_and_write(transport, [&] { return encoder->reasoning_delta(text); });
+                    };
+                    output.on_tool_call = [&](const ninfer::ToolCallDelta& delta) {
+                        render_and_write(transport, [&] { return encoder->tool_call_delta(delta); });
                     };
                     output.is_cancelled = [&] { return transport.poll(); };
 

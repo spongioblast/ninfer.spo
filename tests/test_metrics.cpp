@@ -1,4 +1,5 @@
 #include "serve/metrics.h"
+#include "serve/serve_options.h"
 
 #include <iostream>
 #include <string>
@@ -51,6 +52,8 @@ int main() {
     check(metrics.render(running, true) == live, "scrapes must not consume or reset counters");
     check(live.find("ninfer_host_context_used_bytes 4096\n") != std::string::npos,
           "reserved bytes must not be added to occupancy twice");
+    check(live.find("ninfer_spec_decode_draft_window 0\n") != std::string::npos,
+          "no speculation must publish draft window 0");
 
     GenerationOutcome outcome;
     outcome.finish_reason                            = FinishReason::OutputLimit;
@@ -98,5 +101,30 @@ int main() {
               constrained.find("ninfer_constraint_mask_upload_bytes_total 128\n") !=
                   std::string::npos,
           "interrupted complete constraint lost its state or actual work");
+
+    const auto published_window = [](std::vector<std::string> arguments) {
+        std::vector<char*> argv;
+        argv.reserve(arguments.size());
+        for (std::string& argument : arguments) { argv.push_back(argument.data()); }
+        EngineOptions parsed;
+        parsed.context_cache.device_state_slots = 0;
+        parsed.speculative =
+            parse_serve_options(static_cast<int>(argv.size()), argv.data()).speculative;
+        Metrics gauge;
+        gauge.configure("model", parsed, {}, {});
+        return gauge.render({}, true);
+    };
+    check(published_window({"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-tokens",
+                            "auto", "--draft-window", "15"})
+                  .find("ninfer_spec_decode_draft_window 15\n") != std::string::npos,
+          "--draft-window 15 must be the published cap");
+    check(published_window({"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-tokens",
+                            "auto"})
+                  .find("ninfer_spec_decode_draft_window 7\n") != std::string::npos,
+          "adaptive MTP without a window must publish 7");
+    check(published_window(
+              {"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-tokens", "3"})
+              .find("ninfer_spec_decode_draft_window 3\n") != std::string::npos,
+          "a fixed draft count must be the published cap");
     return failures == 0 ? 0 : 1;
 }

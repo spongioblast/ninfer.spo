@@ -2,6 +2,7 @@
 
 #include "models/gemma4/execution/projection.h"
 #include "ninfer/ops/argmax.h"
+#include "ninfer/ops/target_logprobs.h"
 #include "ninfer/ops/topk_columns.h"
 #include "ninfer/ops/embedding.h"
 #include "ninfer/ops/gemma4_attention.h"
@@ -107,14 +108,17 @@ std::size_t gemma4_draft_workspace_bytes(const Gemma4DraftWeights& draft, int co
 }
 
 void gemma4_draft_steps(const Tensor& tokens, const Tensor& positions, const Tensor& carry_in,
-                        Tensor& carry_out, Tensor& top_ids, int k, const Gemma4Embedding& token_embedding,
-                        const Gemma4DraftWeights& draft,
+                        Tensor& carry_out, Tensor& top_ids, int k,
+                        const Gemma4Embedding& token_embedding, const Gemma4DraftWeights& draft,
                         std::span<const Gemma4CacheLayer> target_caches,
-                        ops::Bf16GemmContext& gemm, WorkspaceArena& workspace,
-                        cudaStream_t stream) {
+                        ops::Bf16GemmContext& gemm, WorkspaceArena& workspace, cudaStream_t stream,
+                        Tensor* top_logprob) {
     const int backbone = draft.backbone;
     const int hidden   = draft.hidden;
     const int width    = tokens.ne[0];
+    if (top_logprob != nullptr && k != 1) {
+        throw std::invalid_argument("gemma4 draft: top_logprob requires k == 1");
+    }
     if (width < 1 || tokens.ne[0] != positions.ne[0] || carry_in.ne[0] != backbone ||
         carry_in.ne[1] != width || carry_out.ne[0] != backbone || carry_out.ne[1] != width ||
         k < 1 || k > 8 || top_ids.ne[0] != k || top_ids.ne[1] != width || draft.layers.empty() ||
@@ -153,6 +157,9 @@ void gemma4_draft_steps(const Tensor& tokens, const Tensor& positions, const Ten
     if (k == 1) {
         Tensor flat(top_ids.data, DType::I32, {width});
         ops::argmax(logits, flat, draft.vocab, stream);
+        if (top_logprob != nullptr) {
+            ops::target_logprobs(logits, flat, draft.vocab, *top_logprob, stream);
+        }
     } else {
         ops::topk_columns(logits, draft.vocab, k, top_ids, stream);
     }
@@ -163,11 +170,11 @@ void gemma4_draft_steps(const Tensor& tokens, const Tensor& positions, const Ten
 void gemma4_draft_step(const Tensor& token, const Tensor& position, Tensor& carry, Tensor& next,
                        const Gemma4Embedding& token_embedding, const Gemma4DraftWeights& draft,
                        std::span<const Gemma4CacheLayer> target_caches,
-                       ops::Bf16GemmContext& gemm, WorkspaceArena& workspace,
-                       cudaStream_t stream) {
+                       ops::Bf16GemmContext& gemm, WorkspaceArena& workspace, cudaStream_t stream,
+                       Tensor* top_logprob) {
     Tensor top(next.data, DType::I32, {1, 1});
     gemma4_draft_steps(token, position, carry, carry, top, 1, token_embedding, draft,
-                       target_caches, gemm, workspace, stream);
+                       target_caches, gemm, workspace, stream, top_logprob);
 }
 
 } // namespace ninfer::models::gemma4

@@ -16,4 +16,7 @@ void shortlist_exact_argmax_launch(const Tensor& hidden, const Tensor& approxima
                                    const std::int32_t* id_map, Tensor& candidate_ids,
                                    Tensor& candidate_scores, Tensor& out, cudaStream_t stream);
 
+void shortlist_candidate_probability_launch(const Tensor& candidate_scores, Tensor& out,
+                                            cudaStream_t stream);
+
 } // namespace ninfer::ops::detail

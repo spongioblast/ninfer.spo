@@ -75,13 +75,23 @@ enum class SpeculativeBackend : std::uint8_t {
     DFlash2,
 };
 
+// Widest adaptive MTP window when --draft-window is unset. Batched rounds stay at this width.
+inline constexpr std::uint32_t kDefaultAdaptiveMtpDraftWindow = 7;
+
 struct SpeculativeOptions {
     SpeculativeBackend backend = SpeculativeBackend::None;
-    // Startup-fixed K: MTP 1..5; DFlash and DFlash2 1..15 (query width K+1).
-    // Zero with adaptive_draft_tokens lets an MTP target choose K for every round.
+    // Startup-fixed K: MTP 1..15 (a model may allow less); DFlash and DFlash2 1..15
+    // (query width K+1). Zero with adaptive_draft_tokens lets an MTP target choose K per round.
     std::uint32_t draft_tokens = 0;
     bool adaptive_draft_tokens = false;
     ProposalHead proposal_head = ProposalHead::Full;
+    // Adaptive MTP only: a lone lane verifies the drafts whose joint acceptance chance stays at
+    // or above this threshold and stops drafting on device at the same point. Zero disables it;
+    // negative means unset, which the CLI resolves to kDefaultDraftConfidence for adaptive MTP.
+    float draft_confidence = -1.0F;
+    // Adaptive MTP with confidence above 0: widest window a lone round may verify. Zero keeps
+    // kDefaultAdaptiveMtpDraftWindow. Batched rounds stay at that width.
+    std::uint32_t draft_window = 0;
 };
 
 enum class StartupPhase : std::uint8_t {
@@ -145,6 +155,8 @@ struct ContextCacheOptions {
     std::optional<std::uint32_t> max_private_continuations;
     std::optional<std::uint32_t> max_shared_prefixes;
     std::optional<std::uint32_t> max_long_anchors_per_continuation;
+    // Flash-Next only. 0 = split a prefill at every rewrite frontier (today). N = only the last N.
+    std::uint32_t rewrite_tail_frontiers = 0;
 };
 
 struct ContextCostOptions {

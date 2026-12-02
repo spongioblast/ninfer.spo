@@ -99,7 +99,13 @@ The engine does not read these. The scripts, tests, and probes that do are named
 | `--device` | 0 | CUDA device. |
 | `--kv-dtype` | bf16 | KV storage: `bf16`, `int8`, `fp8`, `nvfp4`, or `k8v4`. Flash-Next accepts `bf16`, `fp8`, and `int8`. `scripts/serve.cmd` passes `int8`. |
 | `--spec` | | Speculative backend: `mtp`, `dflash`, or `dflash2`. Flash-Next accepts only `mtp`, which `scripts/serve.cmd` uses. |
-| `--draft-tokens` | | Draft length: `auto` or digits. Flash-Next MTP takes `auto` or 1..7. Gemma 4 MTP takes the same; its `auto` is a fixed 6 drafts per round. |
+| `--draft-tokens` | | Draft length: `auto` or digits. MTP takes `auto` or 1..15. A model may allow less: Qwen3.5 MTP is 1..5. Gemma 4 `auto` is a fixed 6 drafts per round. Flash-Next `auto` is a confidence window whose default widest count is 7. |
+| `--draft-confidence` | 0.25 for `--spec mtp --draft-tokens auto` | 0, or a value in (0, 1). 0 turns confidence windows off. Rejected with a fixed `--draft-tokens`. The gate is captured in CUDA graphs. `--no-cuda-graph`, or `NINFER_MTP_BATCH_GRAPHS=0` when the batch is larger than one, leaves rounds on the statistics window. |
+| `--draft-window` | 7 | Flash-Next only, with `--spec mtp --draft-tokens auto` and `--draft-confidence` above 0. Widest window a lone round verifies, 7..15. Batched rounds stay at 7. Unset keeps 7. |
+| `--keep-awake-after-ms` | 0 | After each request, read weights for this many milliseconds so the GPU clocks stay up. 0 does not arm a schedule and does not cancel a manual `POST /v1/keep_awake`. A non-zero value re-arms when a request finishes, replacing a POST. 0..600000. |
+| `--keep-awake-every-ms` | 500 | Idle gap between keep-awake bursts, 10..60000. |
+| `--keep-awake-burst-ms` | 30 | Length of one keep-awake burst, 1..1000. |
+| `--rewrite-tail` | 0 | Flash-Next prefill splits at every rewrite frontier, or only the last N (1..4096). 0 is every frontier. A positive N is faster and not bit-identical to the passes the live session ran. A warm prefill is unchanged only when the uncached new turn has at most N rewrite frontiers; a small N can also speed that turn up (tail 1 was about 40 ms faster). |
 | `--default-max-tokens` | 8192 | Used when the client omits `max_tokens`. |
 | `--default-thinking-budget` | | Thinking token budget. |
 | `--vision` | off | Enable vision. |
@@ -109,6 +115,7 @@ The engine does not read these. The scripts, tests, and probes that do are named
 | `--chat-template` | artifact | Override the chat template. |
 | `--no-thinking` | | Disable thinking. |
 | `--preserve-thinking` | | Keep reasoning for the next turn. |
+| `--stream-tool-calls` | off | Flash-Next Chat Completions streams each tool-call name, then argument JSON fragments. Off holds the tool region until the call is complete. Responses, Anthropic Messages, and grammar-constrained calls stay unchanged. |
 | `--cors` | off | Permissive CORS. |
 | `--temperature` | | 0..2. |
 | `--top-p` | | 0..1. |

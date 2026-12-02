@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Flash-Next MTP `auto` windows each round by the draft head's confidence: a request verifies the drafts whose joint acceptance chance stays at or above `--draft-confidence` (default 0.25, 0 turns it off), and drafting stops on the GPU once no request in the batch stays confident (a CUDA graph IF node). Batched rounds replay a graph per batch size; `NINFER_MTP_BATCH_GRAPHS=0` keeps them eager. The full LM head now writes each draft's probability too (`ops::top_probability`). MTP takes `--draft-tokens` 1..15.
+- `--draft-window N` (7..15, default 7) is the widest window a lone Flash-Next request verifies; batched rounds stay at 7. Window 15 against 7, ABBA on the agent corpus: 425.4 to 452.5 tok/s (+6.35%), rewrites and edits +11 to 13%; greedy thinking-on through Responses lost 4.7%. `/metrics` publishes the window as `ninfer_spec_decode_draft_window`.
+- `--stream-tool-calls` streams Flash-Next Chat Completions tool calls: the name once `<function=NAME>` is complete, then argument JSON fragments. The first delta of a tool turn went from 252 to 74 ms, and greedy arguments match the held route on 80 of 80 calls. A call cut off by `max_tokens` ends with `finish_reason: length`. A streamed call that the terminal parse rejects or reads differently gets one trailing comma, so a client fails to parse it instead of running it. Scanner faults no longer throw on the engine thread, where they failed every request.
+- Flash-Next supports `POST /v1/keep_awake`. `--keep-awake-after-ms N` arms it after every request (`--keep-awake-every-ms`, `--keep-awake-burst-ms`). After 20 s idle, a 22k-token prompt's client time to first token went from 331 to 200 ms and a 124k one from 511 to 353 ms, at about 30 W more while armed. A new schedule stops a running burst at the next 64 MiB read. With the flag at 0, a finished request does not cancel a POST.
+- `--rewrite-tail N` splits a Flash-Next prefill only at the last N rewrite frontiers. A cold 124k Pi history prefills in 12.5 s instead of 16.0 s at N = 12 (250k: 25.4 instead of 33.0 s). The replies are not byte-identical to tail 0.
+- `NINFER_DRAFT_TRACE=<path>` appends one JSON line per verified MTP round, for Flash-Next and Gemma 4 (Gemma lines carry each draft's probability).
+- Parking a Flash-Next lane keeps its draft probabilities.
+- An image whose leading bytes look like MPEG-TS packets is opened with its own demuxer (JPEG, PNG, WebP, GIF signatures) instead of FFmpeg's content probe, which picked MPEG-TS and failed with "End of file".
+
 - An engine failure prints the step that threw and every live lane before the state is cleared. A tensor view, reshape, or slice that fails names its caller and both shapes.
 - Chat Completions accepts a per-request thinking cap as `thinking_token_budget` or `thinking_budget`. Disabled thinking no longer keeps an empty think block, which made the next turn narrate that there was nothing to continue.
 - Draft scoring ranks a NaN logit as the lowest value, so a NaN cannot become a candidate id. Dense QSA publishes the causal positions an MTP draft reuses. MTP reads RoPE geometry from the element count.

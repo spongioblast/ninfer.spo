@@ -11,6 +11,7 @@
 
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace ninfer::models::qwen3_8_flash_next::detail::qwen3_8_flash_next_125b_a6b_runtime::
@@ -94,16 +95,21 @@ void mtp_bridge_and_propose(PrefillContext& state, const Tensor& next_token,
     }
 }
 
+// Verifies k drafts and proposes `proposal` drafts for the next round. With a chain (a composed
+// graph), every draft step after the first runs inside an IF node that a gate kernel opens only
+// while one row's drafts so far stay confident, and the egress reports each row's count.
 auto mtp_decode_batch_body(MtpBatchContext& state, std::int32_t batch_size, std::uint32_t k,
-                           MtpCausalAttentionEnvelopes envelopes) {
-    return [&state, batch_size, k, envelopes] {
+                           std::uint32_t proposal, MtpCausalAttentionEnvelopes envelopes) {
+    return [&state, batch_size, k, proposal, envelopes](DecodeGraphChain* chain) {
         if (batch_size <= 0 || batch_size > static_cast<std::int32_t>(kMaximumConcurrency) ||
-            k == 0 || k > kMtpDecodeMaximumDrafts) {
+            k == 0 || k > kMtpDecodeMaximumDrafts || proposal < k ||
+            proposal > state.frame.proposal_window) {
             throw std::logic_error("MTP decode batch state is incomplete");
         }
 
         qwen3_8_flash_next::MtpDecodeState& frame = state.frame;
         const std::int32_t width                  = static_cast<std::int32_t>(k) + 1;
+        const std::int32_t steps = std::max(static_cast<std::int32_t>(proposal) - 1, 1);
         CUDA_CHECK(cudaMemcpyAsync(frame.ingress.data, &state.host_ingress,
                                    sizeof(qwen3_8_flash_next::MtpDecodeIngress),
                                    cudaMemcpyHostToDevice, state.execution.device.stream));
@@ -159,10 +165,19 @@ auto mtp_decode_batch_body(MtpBatchContext& state, std::int32_t batch_size, std:
         Tensor alignment_hidden  = frame.alignment_hidden.slice(2, 0, batch_size);
         Tensor ar_hidden         = frame.ar_hidden.slice(1, 0, batch_size);
         Tensor next_hidden       = frame.next_hidden.slice(1, 0, batch_size);
-        Tensor ar_positions      = frame.ar_positions.slice(0, 0, batch_size);
-        Tensor ar_rope_positions = frame.ar_rope_positions.slice(0, 0, batch_size);
-        Tensor ar_valid_columns  = frame.ar_valid_columns.slice(0, 0, batch_size);
+        Tensor ar_positions      = frame.ar_positions.slice(0, 0, batch_size).slice(1, 0, steps);
+        Tensor ar_rope_positions =
+            frame.ar_rope_positions.slice(0, 0, batch_size).slice(1, 0, steps);
+        Tensor ar_valid_columns = frame.ar_valid_columns.slice(0, 0, batch_size).slice(1, 0, steps);
         Tensor next_drafts       = frame.next_drafts.slice(0, 0, batch_size);
+        Tensor next_probabilities = frame.next_draft_probabilities.slice(0, 0, batch_size);
+        Tensor produced           = frame.next_draft_produced.slice(0, 0, batch_size);
+        Tensor thresholds         = frame.draft_threshold.slice(0, 0, batch_size);
+        const auto gate           = [&](std::uint32_t step) {
+            ops::mtp_draft_confidence_gate(chain->condition(step), next_probabilities,
+                                           static_cast<std::int32_t>(step), thresholds, produced,
+                                           state.execution.device.stream);
+        };
 
         Tensor ple_embeddings;
         if (state.ple_embeddings != nullptr) {
@@ -216,7 +231,8 @@ auto mtp_decode_batch_body(MtpBatchContext& state, std::int32_t batch_size, std:
                                         licensed_counts, rope_deltas, alignment_ids, next_extents,
                                         ar_positions, ar_rope_positions, ar_valid_columns,
                                         static_cast<std::int32_t>(state.text_cache.max_context()),
-                                        state.execution.device.stream);
+                                        state.execution.device.stream,
+                                        static_cast<std::int32_t>(proposal));
             if constexpr (Variant::flash_next) {
                 card.mtp_forward_decode_batch(
                     alignment_ids, target_mtp_hidden, target_positions, target_rope,
@@ -238,8 +254,11 @@ auto mtp_decode_batch_body(MtpBatchContext& state, std::int32_t batch_size, std:
 
             Tensor proposal_logits = frame.proposal_logits.slice(1, 0, batch_size);
             Tensor draft0          = next_drafts.slice(1, 0, 1).view({batch_size});
-            card.mtp_propose_batch(ar_hidden, proposal_logits, draft0);
-            for (std::uint32_t step = 0; step + 1 < k; ++step) {
+            Tensor probability0    = next_probabilities.slice(1, 0, 1).view({batch_size});
+            card.mtp_propose_batch(ar_hidden, proposal_logits, draft0, &probability0);
+            if (chain != nullptr && proposal > 1) { gate(0); }
+            for (std::uint32_t step = 0; step + 1 < proposal; ++step) {
+                if (chain != nullptr) { chain->begin_if(step); }
                 Tensor previous =
                     next_drafts.slice(1, static_cast<std::int32_t>(step), 1).view({batch_size});
                 Tensor next =
@@ -267,7 +286,9 @@ auto mtp_decode_batch_body(MtpBatchContext& state, std::int32_t batch_size, std:
                                                   valid, mtp_rows, envelopes.ar[step],
                                                   next_hidden_batch);
                 }
-                card.mtp_propose_batch(next_hidden, proposal_logits, next);
+                Tensor probability = next_probabilities.slice(1, static_cast<std::int32_t>(step + 1), 1)
+                                         .view({batch_size});
+                card.mtp_propose_batch(next_hidden, proposal_logits, next, &probability);
                 CUDA_CHECK(cudaMemcpyAsync(ar_hidden.data, next_hidden.data, ar_hidden.bytes(),
                                            cudaMemcpyDeviceToDevice,
                                            state.execution.device.stream));
@@ -275,6 +296,10 @@ auto mtp_decode_batch_body(MtpBatchContext& state, std::int32_t batch_size, std:
                     CUDA_CHECK(cudaMemcpyAsync(ar_mtp_hidden.data, next_mtp_hidden.data,
                                                ar_mtp_hidden.bytes(), cudaMemcpyDeviceToDevice,
                                                state.execution.device.stream));
+                }
+                if (chain != nullptr) {
+                    if (step + 2 < proposal) { gate(step + 1); }
+                    chain->end_if();
                 }
             }
         }
@@ -286,16 +311,23 @@ auto mtp_decode_batch_body(MtpBatchContext& state, std::int32_t batch_size, std:
 }
 
 void capture_mtp_decode_batch(MtpBatchContext& state, std::int32_t batch_size, std::uint32_t k,
-                              MtpCausalAttentionEnvelopes envelopes,
-                              DecodeGraphDefinition& definition) {
-    auto body = mtp_decode_batch_body(state, batch_size, k, envelopes);
-    capture_graph(state, definition, body);
+                              std::uint32_t proposal, MtpCausalAttentionEnvelopes envelopes,
+                              DecodeGraphDefinition& definition, bool gated) {
+    auto body = mtp_decode_batch_body(state, batch_size, k, proposal, envelopes);
+    if (!gated) {
+        capture_graph(state, definition, [&] { body(nullptr); });
+        return;
+    }
+    state.execution.work.reset();
+    definition.compose(state.execution.device.stream, proposal > 1 ? proposal - 1U : 0U,
+                       [&](DecodeGraphChain& chain) { body(&chain); });
 }
 
 void mtp_decode_batch(MtpBatchContext& state, std::int32_t batch_size, std::uint32_t k,
-                      MtpCausalAttentionEnvelopes envelopes, DecodeGraphExecutable* executable) {
-    auto body = mtp_decode_batch_body(state, batch_size, k, envelopes);
-    run_prepared(state, executable, body);
+                      std::uint32_t proposal, MtpCausalAttentionEnvelopes envelopes,
+                      DecodeGraphExecutable* executable) {
+    auto body = mtp_decode_batch_body(state, batch_size, k, proposal, envelopes);
+    run_prepared(state, executable, [&] { body(nullptr); });
 }
 
 } // namespace

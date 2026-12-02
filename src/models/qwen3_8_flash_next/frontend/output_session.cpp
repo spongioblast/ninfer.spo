@@ -30,8 +30,9 @@ OutputSession::Impl::Impl(std::shared_ptr<const fi::Tokenizer> tokenizer_, StopP
       thinking_control_tokens(std::move(thinking_control_tokens_)),
       preserve_special(output.raw || output.preserve_special_tokens),
       split_reasoning(starts_in_reasoning && !output.raw),
+      stream_tool_calls(!output.raw && output.stream_tool_calls && grammar_ == nullptr),
       tool_call_output(output.raw ? nullptr : std::move(tool_call_output_),
-                       output.tool_name_max_length),
+                       output.tool_name_max_length, stream_tool_calls),
       grammar(std::move(grammar_)) {
     if (thinking.budget && *thinking.budget == 0) {
         throw std::invalid_argument("thinking budget must be positive");
@@ -352,7 +353,8 @@ PublishedOutput OutputSession::commit_preview() {
 
     for (OutputDelta& delta : output) {
         if (delta.channel == OutputChannel::Content) {
-            delta.text = impl_->tool_call_output.feed(delta.text);
+            delta.text = impl_->tool_call_output.feed(
+                delta.text, impl_->stream_tool_calls ? &delta.tool_calls : nullptr);
         }
     }
     if (impl_->state.terminal) {

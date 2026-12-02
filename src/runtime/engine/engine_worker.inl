@@ -110,13 +110,14 @@ void EngineCore<Instance>::worker_loop() noexcept
 {
     for (;;) {
         std::uint64_t cycle_epoch = 0;
+        std::uint64_t awake_seen  = 0;
         std::chrono::milliseconds burst{0};
         {
             std::unique_lock lock(queue_mutex_);
             if (!stopping_ && pending_.empty() && resident_empty() && paused_.empty() &&
                 !instance_.program->has_context_transaction()) {
                 for (;;) {
-                    const auto seen   = awake_epoch_;
+                    const auto seen   = awake_epoch_.load(std::memory_order_acquire);
                     const auto woken  = [&] {
                         return stopping_ || !pending_.empty() || awake_epoch_ != seen;
                     };
@@ -134,6 +135,7 @@ void EngineCore<Instance>::worker_loop() noexcept
                 }
             }
             cycle_epoch = work_epoch_;
+            awake_seen  = awake_epoch_.load(std::memory_order_acquire);
             if (stopping_) {
                 lock.unlock();
                 std::scoped_lock execution_lock(execution_mutex_);
@@ -148,7 +150,8 @@ void EngineCore<Instance>::worker_loop() noexcept
                 bool ran = false;
                 try {
                     ran = instance_.program->keep_awake_burst(burst, [&] {
-                        return work_epoch_.load(std::memory_order_acquire) != cycle_epoch;
+                        return work_epoch_.load(std::memory_order_acquire) != cycle_epoch ||
+                               awake_epoch_.load(std::memory_order_acquire) != awake_seen;
                     });
                 } catch (...) {
                     auto error = std::current_exception();

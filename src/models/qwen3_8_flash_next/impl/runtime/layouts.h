@@ -65,6 +65,8 @@ struct SequencePlanningInputs {
     std::uint32_t draft_window             = 0;
     // Smallest per-round MTP draft count; equal to draft_window unless the count is adaptive.
     std::uint32_t minimum_draft_window     = 0;
+    // Joint acceptance threshold of confidence-sized windows; zero disables them.
+    float draft_confidence                 = 0.0F;
     SpeculativeBackend speculative_backend = SpeculativeBackend::None;
     KvCacheStorage kv_storage              = KvCacheStorage::BFloat16;
     ProposalHead proposal_head             = ProposalHead::Full;
@@ -91,6 +93,7 @@ struct SequencePlanImpl<::ninfer::models::qwen3_8_flash_next_125b_a6b::detail::V
     std::uint32_t draft_window             = 0;
     // Smallest per-round MTP draft count; equal to draft_window unless the count is adaptive.
     std::uint32_t minimum_draft_window     = 0;
+    float draft_confidence                 = 0.0F;
     SpeculativeBackend speculative_backend = SpeculativeBackend::None;
     KvCacheStorage kv_storage              = KvCacheStorage::BFloat16;
     ProposalHead proposal_head             = ProposalHead::Full;

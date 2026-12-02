@@ -322,6 +322,9 @@ ConstructedModel construct_gemma4(EngineOptions& options, DeviceContext& device,
         speculative.backend != SpeculativeBackend::Mtp) {
         throw std::invalid_argument("gemma4 speculative decoding is MTP only");
     }
+    if (speculative.draft_window != 0) {
+        throw std::invalid_argument("--draft-window is a Flash-Next adaptive MTP option");
+    }
     const bool mtp = speculative.backend == SpeculativeBackend::Mtp;
     const std::uint32_t draft_tokens =
         !mtp ? 0U : speculative.adaptive_draft_tokens ? kGemma4AutoDraftTokens : speculative.draft_tokens;

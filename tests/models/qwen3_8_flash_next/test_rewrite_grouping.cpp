@@ -70,6 +70,25 @@ int main() {
         expect(rewrite_split_after({103, 107}, 100, 105), std::nullopt, "capture limit");
         expect(rewrite_split_after({120}, 100, 110), std::nullopt, "frontier beyond limit");
         expect(rewrite_split_after({}, 100, 110), std::nullopt, "no frontiers");
+
+        const auto honoured = [](const std::vector<std::uint32_t>& frontiers, std::uint32_t tail) {
+            const auto got =
+                ninfer::models::qwen3_8_flash_next::runtime_support::honoured_rewrite_frontiers(
+                    frontiers, tail);
+            return std::vector<std::uint32_t>(got.begin(), got.end());
+        };
+        if (honoured({1, 2, 3, 4}, 0) != std::vector<std::uint32_t>({1, 2, 3, 4})) {
+            throw std::runtime_error("rewrite tail 0 dropped a frontier");
+        }
+        if (honoured({1, 2}, 4) != std::vector<std::uint32_t>({1, 2})) {
+            throw std::runtime_error("rewrite tail longer than the list dropped a frontier");
+        }
+        if (honoured({10, 20, 30, 40}, 2) != std::vector<std::uint32_t>({30, 40})) {
+            throw std::runtime_error("rewrite tail did not keep the last frontiers");
+        }
+        if (honoured({}, 3) != std::vector<std::uint32_t>{}) {
+            throw std::runtime_error("rewrite tail of an empty list was not empty");
+        }
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << "\n";
         return 1;

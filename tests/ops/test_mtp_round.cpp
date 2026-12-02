@@ -124,9 +124,47 @@ int run_case(int k, const std::vector<std::int32_t>& accepted) {
     return failures;
 }
 
+int check_window(const std::vector<float>& probabilities, int stride, int expected) {
+    const int window = ops::draft_confidence_window(probabilities.data(), stride,
+                                                    static_cast<int>(probabilities.size()) / stride,
+                                                    0.25F);
+    if (window == expected) { return 0; }
+    std::cerr << "confidence window " << window << " wanted " << expected << '\n';
+    return 1;
+}
+
+// The device gate's produced count, from the host window: still confident means step+2, else step+1.
+int gate_produced(const float* probabilities, int step) {
+    const int window = ops::draft_confidence_window(probabilities, 1, step + 1, 0.25F);
+    return step + (window == step + 1 ? 2 : 1);
+}
+
+int confidence_windows() {
+    int failures = 0;
+    const std::vector<float> high(7, 0.99F);
+    failures += check_window(high, 1, 7);
+    failures += check_window({0.10F, 0.99F}, 1, 0);
+    failures += check_window({0.99F, 0.99F, 0.20F}, 1, 2);
+    failures += check_window({0.60F, 0.60F}, 1, 1);
+    failures += check_window({0.85F, 0.85F, 0.85F}, 1, 2);
+    failures += check_window({0.95F, 0.95F, 0.95F, 0.95F, 0.95F, 0.95F}, 1, 5);
+    const std::vector<float> strided{0.99F, 0.0F, 0.99F, 0.0F, 0.20F, 0.0F};
+    failures += check_window(strided, 2, 2);
+    failures += gate_produced(high.data(), 0) == 2 ? 0 : 1;
+    const float stopped = 0.10F;
+    failures += gate_produced(&stopped, 0) == 1 ? 0 : 1;
+    const float partial[] = {0.99F, 0.99F, 0.20F};
+    failures += gate_produced(partial, 1) == 3 ? 0 : 1;
+    failures += gate_produced(partial, 2) == 3 ? 0 : 1;
+    if (failures != 0) { std::cerr << "confidence window failures=" << failures << '\n'; }
+    return failures;
+}
+
 } // namespace
 
 int main() {
+    const int host_failures = confidence_windows();
+    if (host_failures != 0) { return 1; }
     if (cuda_unavailable()) {
         std::cout << "mtp_round: SKIP (CUDA unavailable)\n";
         return 77;

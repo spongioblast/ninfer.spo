@@ -3,6 +3,7 @@
 #include "artifact/materializer.h"
 #include "core/arena.h"
 #include "core/decode_graph.h"
+#include "core/runtime_options.h"
 #include "models/gemma4/execution/draft_forward.h"
 #include "models/gemma4/execution/projection.h"
 #include "models/gemma4/execution/text_forward.h"
@@ -24,6 +25,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -179,6 +182,10 @@ struct Program::Impl {
     // drafts runs as one CUDA graph; a shorter one near the budget or capacity runs eagerly.
     DeviceBuffer round_buf;
     PinnedHostBuffer round_host{kRoundSlots * sizeof(std::int32_t)};
+    // NINFER_DRAFT_TRACE: one JSON line per round. Null leaves the captured graph unchanged.
+    std::FILE* draft_trace = nullptr;
+    DeviceBuffer round_prob_buf;
+    std::unique_ptr<PinnedHostBuffer> round_prob_host;
     DecodeGraphDefinition round_definition;
     DecodeGraphExecutable round_graph;
     DecodeGraphDefinition sampled_round_definition;
@@ -282,6 +289,18 @@ struct Program::Impl {
         setup.store.host_bytes   = budget.history ? budget.host_bytes : 0U;
         setup.store.stream       = stream;
         cache                    = std::make_unique<PrefixCache>(std::move(setup));
+        if (const std::string& path = runtime_switches().draft_trace; !path.empty()) {
+            draft_trace = std::fopen(path.c_str(), "a");
+            if (draft_trace != nullptr) {
+                const std::size_t bytes = static_cast<std::size_t>(kMinChunk) * sizeof(float);
+                round_prob_buf          = DeviceBuffer(bytes);
+                round_prob_host         = std::make_unique<PinnedHostBuffer>(bytes);
+            }
+        }
+    }
+
+    ~Impl() {
+        if (draft_trace != nullptr) { std::fclose(draft_trace); }
     }
 
     [[nodiscard]] bool owns(SequenceHandle sequence) const {
@@ -575,7 +594,8 @@ struct Program::Impl {
     // Drafts `drafts` tokens from carry_buf, then verifies the anchor and the drafts in one
     // forward and writes the argmax of every column; a sampled round also writes the licensed
     // tokens. Reads and writes only round_buf, carry_buf, hidden_buf, config_buf, counts_buf,
-    // the caches and the workspace, so it can be captured once and replayed.
+    // the caches and the workspace, plus round_prob_buf when the draft trace is open, so one
+    // capture can replay it. The trace address is fixed for the process.
     void round_body(std::uint32_t drafts, bool sampled) {
         workspace.reset();
         auto* slots = static_cast<std::int32_t*>(round_buf.p);
@@ -584,8 +604,15 @@ struct Program::Impl {
         for (std::uint32_t step = 0; step < drafts; ++step) {
             const Tensor token(slots + kRoundIds + step, DType::I32, {1});
             Tensor next(slots + kRoundIds + step + 1, DType::I32, {1});
+            Tensor step_logprob;
+            Tensor* top_logprob = nullptr;
+            if (draft_trace != nullptr) {
+                step_logprob =
+                    Tensor(static_cast<float*>(round_prob_buf.p) + step, DType::FP32, {1});
+                top_logprob = &step_logprob;
+            }
             gemma4_draft_step(token, position, carry, next, model->token_embedding, *model->draft,
-                              caches, gemm, workspace, stream);
+                              caches, gemm, workspace, stream, top_logprob);
         }
         const auto width = static_cast<std::int32_t>(drafts + 1U);
         const Tensor ids(slots + kRoundIds, DType::I32, {width});
@@ -662,6 +689,12 @@ struct Program::Impl {
         check(cudaMemcpyAsync(host, round_buf.p, kRoundSlots * sizeof(std::int32_t),
                               cudaMemcpyDeviceToHost, stream),
               "round copy");
+        if (draft_trace != nullptr && drafts > 0) {
+            check(cudaMemcpyAsync(round_prob_host->data(), round_prob_buf.p,
+                                  static_cast<std::size_t>(drafts) * sizeof(float),
+                                  cudaMemcpyDeviceToHost, stream),
+                  "round logprob copy");
+        }
         check(cudaStreamSynchronize(stream), "round sync");
         round_ids.assign(host + kRoundIds, host + kRoundIds + width);
         cache->wrote_tokens(fed, round_ids);
@@ -682,6 +715,20 @@ struct Program::Impl {
         has_next       = false;
         pending_counts = {static_cast<std::int32_t>(agreed + 1U)};
         pending_timing = timed(start);
+        if (draft_trace != nullptr) {
+            const double seconds = static_cast<double>(pending_timing.device_wait_ns) * 1.0e-9;
+            std::fprintf(draft_trace, "{\"w\":%u,\"a\":%u,\"s\":%.6f,\"p\":[", drafts, agreed,
+                         seconds);
+            if (drafts > 0) {
+                const auto* logprobs = static_cast<const float*>(round_prob_host->data());
+                for (std::uint32_t step = 0; step < drafts; ++step) {
+                    std::fprintf(draft_trace, step == 0 ? "%.4f" : ",%.4f",
+                                 std::exp(static_cast<double>(logprobs[step])));
+                }
+            }
+            std::fputs("]}\n", draft_trace);
+            std::fflush(draft_trace);
+        }
         ++transaction;
         return program::HandleAccess::make_pending(this, transaction,
                                                    std::span<const SequenceHandle>(&handle, 1), 1,

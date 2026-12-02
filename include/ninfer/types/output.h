@@ -72,9 +72,18 @@ enum class FinishReason : std::uint8_t {
     Cancelled,
 };
 
+// One incremental piece of a structured call. `name` is set on the call's first delta only.
+// `arguments` is the next bytes of that call's arguments JSON and may be empty.
+struct ToolCallDelta {
+    std::uint32_t index = 0;
+    std::string name;
+    std::string arguments;
+};
+
 struct OutputDelta {
     OutputChannel channel = OutputChannel::Content;
     std::string text;
+    std::vector<ToolCallDelta> tool_calls; // Content only
 };
 
 // Exact prompt accounting selected at admission. Streaming consumers receive this once before any

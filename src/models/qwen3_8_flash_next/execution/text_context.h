@@ -217,7 +217,8 @@ public:
                                   Tensor& mtp_hidden, Tensor* predictor_hidden = nullptr,
                                   Tensor* selected_qsa_indices     = nullptr,
                                   const Tensor* reused_qsa_indices = nullptr);
-    void mtp_propose_batch(const Tensor& hidden, Tensor& logits, Tensor& draft_tokens);
+    void mtp_propose_batch(const Tensor& hidden, Tensor& logits, Tensor& draft_tokens,
+                           Tensor* draft_probabilities = nullptr);
     void mtp_forward_batch(const Tensor& ids, const Tensor& hidden, const Tensor& positions,
                            ops::CausalAttentionExecutionEnvelope envelope, Tensor& mtp_hidden,
                            int logits_column, Tensor* logits, Tensor* draft_token,
@@ -263,7 +264,8 @@ private:
                            const Tensor& positions, const Tensor& rope_positions,
                            ops::CausalAttentionExecutionEnvelope envelope, bool final_chunk,
                            Tensor* final_hidden, Tensor* logits, Tensor* draft_token);
-    void proposal_argmax(const Tensor& hidden, Tensor& logits, Tensor& proposal_tokens);
+    void proposal_argmax(const Tensor& hidden, Tensor& logits, Tensor& proposal_tokens,
+                         Tensor* proposal_probabilities = nullptr);
 
     struct MultimodalPrefill {
         std::span<const int> token_ids;

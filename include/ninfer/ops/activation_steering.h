@@ -9,7 +9,7 @@ inline constexpr int kActivationLayers   = 48;
 inline constexpr int kActivationWidth    = 2560;
 inline constexpr int kActivationElements = 33280; // stream, normalized, gates, mixed
 inline constexpr int kActivationRows     = 8;     // one per active request row
-inline constexpr int kActivationColumns  = 8;     // widest MTP verification row
+inline constexpr int kActivationColumns  = 16;    // widest MTP verification row
 
 struct ActivationRow {
     int lane        = 0;

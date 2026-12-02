@@ -223,4 +223,39 @@ __launch_bounds__(kShortlistRerankTile) __global__ void shortlist_exact_select_k
     if (threadIdx.x == 0) { out[token] = best_index; }
 }
 
+// Softmax probability of the best candidate among the shortlist candidates, one block per token.
+// Candidates outside the shortlist carry no mass here, so this is an upper bound of the
+// vocabulary probability; callers use it as a confidence score.
+__launch_bounds__(kShortlistRerankTile) __global__ void shortlist_candidate_probability_kernel(
+    const float* candidate_scores, float* out, std::int32_t candidate_rows) {
+    __shared__ float partial[kShortlistRerankTile];
+    const int token         = static_cast<int>(blockIdx.x);
+    const std::int64_t base = static_cast<std::int64_t>(token) * candidate_rows;
+    float best              = -CUDART_INF_F;
+    for (int row = static_cast<int>(threadIdx.x); row < candidate_rows; row += blockDim.x) {
+        best = fmaxf(best, candidate_scores[base + row]);
+    }
+    partial[threadIdx.x] = best;
+    __syncthreads();
+    for (int stride = blockDim.x / 2; stride > 0; stride /= 2) {
+        if (threadIdx.x < stride) {
+            partial[threadIdx.x] = fmaxf(partial[threadIdx.x], partial[threadIdx.x + stride]);
+        }
+        __syncthreads();
+    }
+    best = partial[0];
+    __syncthreads();
+    float sum = 0.0f;
+    for (int row = static_cast<int>(threadIdx.x); row < candidate_rows; row += blockDim.x) {
+        sum += __expf(candidate_scores[base + row] - best);
+    }
+    partial[threadIdx.x] = sum;
+    __syncthreads();
+    for (int stride = blockDim.x / 2; stride > 0; stride /= 2) {
+        if (threadIdx.x < stride) { partial[threadIdx.x] += partial[threadIdx.x + stride]; }
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) { out[token] = partial[0] > 0.0f ? 1.0f / partial[0] : 0.0f; }
+}
+
 } // namespace ninfer::ops

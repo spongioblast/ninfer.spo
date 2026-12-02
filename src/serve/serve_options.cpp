@@ -2,6 +2,7 @@
 #include "core/uint128.h"
 #include "product/host_options.h"
 #include "product/speculative_options.h"
+#include "serve/keep_awake.h"
 
 #include <cerrno>
 #include <cstdint>
@@ -131,7 +132,10 @@ std::string serve_usage_text(const char* argv0) {
            "[--default-max-tokens N] [--default-thinking-budget N] "
            "[--capture-path DIR] [--capture-sites prompt_last,completion_last] "
            "[--steering-pack PATH] [--vision] [--no-cuda-graph] [--no-prefix-reuse] "
-           "[--chat-template FILE] [--lm-head-draft] [--no-thinking] [--preserve-thinking] "
+           "[--chat-template FILE] [--lm-head-draft] [--draft-confidence F] [--draft-window N] "
+           "[--keep-awake-after-ms N] [--keep-awake-every-ms N] [--keep-awake-burst-ms N] "
+           "[--rewrite-tail N] [--no-thinking] "
+           "[--preserve-thinking] [--stream-tool-calls] "
            "[--expert-vram-gib N] "
            "[--cors] "
            "[--temperature F] [--top-p F] [--top-k N] [--min-p F] [--presence-penalty F] "
@@ -171,9 +175,22 @@ std::string serve_usage_text(const char* argv0) {
            "       --default-thinking-budget caps model-origin thinking for enabled requests; "
            "control tokens count toward the request output limit\n"
            "       --preserve-thinking retains closed-turn assistant reasoning in later prompts\n"
+           "       --stream-tool-calls streams Flash-Next Chat Completions tool names and argument "
+           "fragments; off keeps the tool region held until the call is complete\n"
            "       sampler defaults come from the loaded model and resolved thinking mode; "
            "server flags and request fields override individual values.\n"
            "       --greedy forces temperature 0 (exact argmax).\n"
+           "       --draft-confidence is 0 or a value in (0, 1). For --spec mtp --draft-tokens auto "
+           "it defaults to 0.25; 0 turns confidence windows off. It is rejected with a fixed "
+           "--draft-tokens. The gate needs CUDA graphs: --no-cuda-graph, or "
+           "NINFER_MTP_BATCH_GRAPHS=0 for a batch larger than one, leaves rounds on the "
+           "statistics window.\n"
+           "       --draft-window (7..15) is the widest Flash-Next adaptive MTP window for a lone "
+           "request; batched rounds stay at 7. Unset keeps 7.\n"
+           "       --keep-awake-after-ms (0..600000, default 0) re-arms weight reads after each "
+           "request. --keep-awake-every-ms is 10..60000 (500); --keep-awake-burst-ms is 1..1000 (30).\n"
+           "       --rewrite-tail N (0..4096, default 0) splits a Flash-Next prefill only at the "
+           "last N rewrite frontiers. 0 splits at every frontier.\n"
            "       --cuda-sync, --priority, --no-thread-tuning, --pin-ceiling-gib, --decode-wait,\n"
            "       --wake-margin-us and the prefill-graph flags win over their NINFER_* variables.\n" +
            product::host_options_help("       ");
@@ -339,6 +356,38 @@ ServeOptions parse_serve_options(int argc, char** argv) {
             options.allow_prefix_reuse = false;
         } else if (arg == "--lm-head-draft") {
             options.speculative.proposal_head = ProposalHead::Optimized;
+        } else if (arg == "--draft-confidence") {
+            product::parse_draft_confidence(require_value("--draft-confidence"),
+                                            options.speculative);
+        } else if (arg == "--draft-window") {
+            product::parse_draft_window(require_value("--draft-window"), options.speculative);
+        } else if (arg == "--keep-awake-after-ms") {
+            const int value = parse_nonnegative_int(require_value("--keep-awake-after-ms"),
+                                                    "keep-awake-after-ms");
+            if (value > kKeepAwakeMaxForMs) {
+                throw std::invalid_argument("--keep-awake-after-ms must be in [0,600000]");
+            }
+            options.keep_awake_after_ms = static_cast<std::uint32_t>(value);
+        } else if (arg == "--keep-awake-every-ms") {
+            const int value = parse_nonnegative_int(require_value("--keep-awake-every-ms"),
+                                                    "keep-awake-every-ms");
+            if (value < kKeepAwakeMinEveryMs || value > kKeepAwakeMaxEveryMs) {
+                throw std::invalid_argument("--keep-awake-every-ms must be in [10,60000]");
+            }
+            options.keep_awake_every_ms = static_cast<std::uint32_t>(value);
+        } else if (arg == "--keep-awake-burst-ms") {
+            const int value = parse_nonnegative_int(require_value("--keep-awake-burst-ms"),
+                                                    "keep-awake-burst-ms");
+            if (value < 1 || value > kKeepAwakeMaxBurstMs) {
+                throw std::invalid_argument("--keep-awake-burst-ms must be in [1,1000]");
+            }
+            options.keep_awake_burst_ms = static_cast<std::uint32_t>(value);
+        } else if (arg == "--rewrite-tail") {
+            const int value = parse_nonnegative_int(require_value("--rewrite-tail"), "rewrite-tail");
+            if (value > 4096) {
+                throw std::invalid_argument("--rewrite-tail must be in [0,4096]");
+            }
+            options.context_cache.rewrite_tail_frontiers = static_cast<std::uint32_t>(value);
         } else if (arg == "--chat-template") {
             options.chat_template_path = require_value("--chat-template");
         } else if (arg == "--no-thinking") {
@@ -347,6 +396,8 @@ ServeOptions parse_serve_options(int argc, char** argv) {
             options.preserve_thinking = true;
         } else if (arg == "--cors") {
             options.enable_cors = true;
+        } else if (arg == "--stream-tool-calls") {
+            options.stream_tool_calls = true;
         } else if (arg == "--temperature") {
             options.sampling_overrides.temperature =
                 parse_float_in(require_value("--temperature"), "temperature", 0.0f, 2.0f);

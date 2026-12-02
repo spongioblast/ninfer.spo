@@ -3,6 +3,8 @@
 // Implements: include/ninfer/ops/mtp_round.h
 // Match: request-major fixed K=1..15 autoregressive MTP round transition.
 
+#include "ninfer/ops/mtp_round.h"
+
 #include <cstdint>
 
 namespace ninfer::ops {
@@ -13,7 +15,7 @@ __global__ void mtp_prepare_next_round_kernel(
     const std::int32_t* licensed_counts, const std::int32_t* rope_deltas,
     std::int32_t* alignment_ids, std::int32_t* next_extents, std::int32_t* ar_positions,
     std::int32_t* ar_rope_positions, std::int32_t* ar_valid_columns, std::int32_t k,
-    std::int32_t ar_step_stride, std::int32_t max_context) {
+    std::int32_t proposal, std::int32_t ar_step_stride, std::int32_t max_context) {
     const int row = static_cast<int>(blockIdx.y);
     const int T   = k + 1;
     int a         = accepted[row];
@@ -28,9 +30,9 @@ __global__ void mtp_prepare_next_round_kernel(
         const int budget_extent  = remaining > 1 ? remaining - 1 : 0;
         const int context_extent = max_context - updated_frontiers[row] - 1;
         int next                 = budget_extent < context_extent ? budget_extent : context_extent;
-        next                     = next < 0 ? 0 : (next > k ? k : next);
+        next                     = next < 0 ? 0 : (next > proposal ? proposal : next);
         next_extents[row]        = next;
-        const int steps          = k > 1 ? k - 1 : 1;
+        const int steps          = proposal > 1 ? proposal - 1 : 1;
         for (int s = 0; s < steps; ++s) {
             const int offset          = s * ar_step_stride + row;
             const int position        = updated_frontiers[row] + s;
@@ -39,6 +41,22 @@ __global__ void mtp_prepare_next_round_kernel(
             ar_valid_columns[offset]  = s + 1 < next ? 1 : 0;
         }
     }
+}
+
+__global__ void mtp_draft_confidence_gate_kernel(cudaGraphConditionalHandle handle,
+                                                 const float* probabilities, int stride, int rows,
+                                                 int step, const float* thresholds,
+                                                 std::int32_t* produced) {
+    bool any = false;
+    for (int row = 0; row < rows; ++row) {
+        // A row that stopped at an earlier gate keeps its count; produced is unset before step 0.
+        if (step > 0 && produced[row] != step + 1) { continue; }
+        const bool next = draft_confidence_window(probabilities + row, stride, step + 1,
+                                                  thresholds[row]) == step + 1;
+        produced[row] = step + (next ? 2 : 1);
+        any           = any || next;
+    }
+    cudaGraphSetConditional(handle, any ? 1U : 0U);
 }
 
 } // namespace ninfer::ops

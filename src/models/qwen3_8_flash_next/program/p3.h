@@ -20,6 +20,7 @@
 #include "ninfer/ops/flash_next_ple.h"
 #include "ninfer/ops/gdn_replay.h"
 #include "ninfer/ops/linear.h"
+#include "ninfer/ops/mtp_round.h"
 #include "ninfer/ops/scatter.h"
 #include "ninfer/ops/speculative_round.h"
 #include "ninfer/ops/target_logprobs.h"
@@ -27,6 +28,8 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <functional>
+#include <cstdio>
 #include <initializer_list>
 #include <limits>
 #include <memory>
@@ -82,7 +85,12 @@ public:
         std::uint64_t generation = 0;
     };
 
-    P3Program(const LoadedModelData& model_in, const SequencePlanImpl& plan, DeviceContext& device_in);
+    P3Program(const LoadedModelData& model_in, const SequencePlanImpl& plan, DeviceContext& device_in,
+              const ::ninfer::artifact::MaterializedArtifact* weights_in = nullptr);
+
+    // Reads the model's weights on the device, a piece at a time, for up to `budget` or until
+    // `stop()` is true. False when there are no aligned weights to read.
+    bool keep_awake_burst(std::chrono::microseconds budget, const std::function<bool()>& stop);
 
     ~P3Program();
 
@@ -130,7 +138,12 @@ public:
     [[nodiscard]] std::vector<float> causal_score(qwen3_8_flash_next::PreparedPromptData prompt,
                                                   std::uint32_t first_target);
     [[nodiscard]] std::uint32_t select_mtp_drafts() const;
-
+    // Measured (or shape-scaled) seconds of one MTP round that verifies `drafts` drafts.
+    [[nodiscard]] double mtp_round_seconds(std::uint32_t drafts) const;
+    // The selected lane's confidence window over its drafts (statistics before any are known).
+    [[nodiscard]] std::uint32_t confidence_drafts() const;
+    // One rule for capture and run, so a graph is replayed with the proposal count it was captured with.
+    [[nodiscard]] std::uint32_t proposal_for(std::size_t frame, std::uint32_t batch, bool gated) const;
     void accept_pending(std::optional<std::uint32_t> split = std::nullopt);
 
     void drop_pending() noexcept { lane().pending.reset(); }
@@ -204,6 +217,8 @@ public:
         std::array<TokenId, qwen3_8_flash_next::kMtpDecodeMaximumDrafts> drafts{};
         std::uint32_t draft_count = 0;
         std::uint32_t mtp_extent  = 0;
+        std::array<float, qwen3_8_flash_next::kMtpDecodeMaximumDrafts> draft_probabilities{};
+        bool draft_probabilities_valid = false;
         SpeculativeStats stats;
     };
 
@@ -246,6 +261,9 @@ private:
         std::uint32_t pending_produced = 0;
         std::uint32_t batch_index = 0;
         std::uint32_t grammar_dead = 0;
+        // The draft head's probability of each draft; valid only for drafts from a decode round.
+        std::array<float, qwen3_8_flash_next::kMtpDecodeMaximumDrafts> draft_probabilities{};
+        bool draft_probabilities_valid = false;
         std::unique_ptr<schedule::VisionPrefillSession> vision;
         std::size_t vision_handoff_peak = 0;
         program::KVAddressSpaceHandle kv;
@@ -319,6 +337,9 @@ private:
     [[nodiscard]] schedule::OrdinaryBatchContext make_decode();
 
     const LoadedModelData& model;
+    const ::ninfer::artifact::MaterializedArtifact* weights = nullptr;
+    std::optional<DeviceBuffer> awake_sink;
+    std::size_t awake_cursor = 0;
     DeviceContext& device;
     CudaCompletionEvent commit_folds_ready_;
     std::uint32_t capacity;
@@ -328,6 +349,19 @@ private:
     SpeculativeBackend backend = SpeculativeBackend::None;
     std::uint32_t draft_window = 0;
     std::uint32_t minimum_draft_window = 0;
+    // Adaptive rounds above this stay on the lone lane. Fixed MTP has one frame, so this equals
+    // draft_window and a batched round still finds it.
+    std::uint32_t batched_draft_window = 0;
+    // Lower bound of the statistics-chosen window. Confidence windows go down to one draft, so
+    // the frames start at 1 while eager rounds and prefill bridges keep the adaptive floor.
+    std::uint32_t adaptive_minimum_window = 0;
+    float draft_confidence                = 0.0F;
+    // The last round drafted under the device stop: drafts past the produced count are stale.
+    bool last_round_conditional = false;
+    // Drafts that exist for every row of the last conditional round: the longest row's count.
+    std::int32_t last_round_produced = 0;
+    // Batch sizes with MTP decode graphs: every size under confidence windows, else one.
+    std::uint32_t mtp_graph_batches = 0;
     WorkspacePlan workspace_plan;
     DeviceArena persistent;
     DeviceArena workspace_storage;
@@ -368,6 +402,10 @@ private:
     std::array<TokenId, qwen3_8_flash_next::kMtpDecodeMaximumDrafts> mtp_drafts{};
     std::uint32_t last_draft_window = 0;
     MtpDraftStatistics draft_statistics;
+    // NINFER_DRAFT_TRACE=<path> appends one JSON line per verified MTP round (diagnostics only).
+    std::FILE* draft_trace = nullptr;
+    // When the last MTP round's wait returned; the trace reports the host time until the next.
+    std::chrono::steady_clock::time_point last_round_end{};
     SpeculativeStats speculative;
     std::array<double, qwen3_8_flash_next::kMtpDecodeMaximumDrafts + 1> measured_seconds{};
     std::array<std::uint32_t, qwen3_8_flash_next::kMtpDecodeMaximumDrafts + 1> measured_samples{};

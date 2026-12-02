@@ -156,8 +156,8 @@ std::string Metrics::render(const RuntimeStats& stats, bool ready) const {
         << product::speculative_backend_name(options_.speculative.backend) << "\"} 1\n";
     gauge("max_concurrency", options_.max_concurrency, "Maximum resident execution lanes.");
     gauge("max_context_tokens", options_.max_context, "Per-request logical context limit.");
-    gauge("spec_decode_draft_window", options_.speculative.draft_tokens,
-          "Configured speculative draft window.");
+    gauge("spec_decode_draft_window", product::maximum_draft_tokens(options_.speculative),
+          "Resolved speculative draft cap for one round.");
 
 #define GAUGE(field, name, help)   gauge(name, stats.field, help)
 #define COUNTER(field, name, help) counter(name, stats.field, baseline_.field, help)

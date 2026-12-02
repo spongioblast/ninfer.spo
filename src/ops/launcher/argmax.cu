@@ -95,6 +95,17 @@ void shortlist_exact_argmax_launch(const Tensor& hidden, const Tensor& approxima
     CUDA_CHECK(cudaGetLastError());
 }
 
+void shortlist_candidate_probability_launch(const Tensor& candidate_scores, Tensor& out,
+                                            cudaStream_t stream) {
+    const int candidate_rows = candidate_scores.ne[0];
+    const int tokens         = candidate_scores.ne[1];
+    shortlist_candidate_probability_kernel<<<static_cast<unsigned>(tokens), kShortlistRerankTile, 0,
+                                             stream>>>(
+        static_cast<const float*>(candidate_scores.data), static_cast<float*>(out.data),
+        candidate_rows);
+    CUDA_CHECK(cudaGetLastError());
+}
+
 namespace {
 
 void argmax_tiled_atomic_launch(const Tensor& logits, Tensor& out, std::int32_t valid_rows,

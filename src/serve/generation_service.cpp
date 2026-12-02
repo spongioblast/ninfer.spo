@@ -274,12 +274,15 @@ public:
     }
 
     void publish(ninfer::OutputDelta delta) override {
-        if (delta.text.empty()) { return; }
+        if (delta.text.empty() && delta.tool_calls.empty()) { return; }
         deliver([&] {
             if (delta.channel == ninfer::OutputChannel::Reasoning) {
-                if (sink_->on_reasoning) { sink_->on_reasoning(delta.text); }
+                if (!delta.text.empty() && sink_->on_reasoning) { sink_->on_reasoning(delta.text); }
             } else {
-                if (sink_->on_content) { sink_->on_content(delta.text); }
+                if (!delta.text.empty() && sink_->on_content) { sink_->on_content(delta.text); }
+                for (const ninfer::ToolCallDelta& call : delta.tool_calls) {
+                    if (sink_->on_tool_call) { sink_->on_tool_call(call); }
+                }
             }
         });
     }
@@ -360,12 +363,13 @@ PreparedRequest GenerationService::prepare(const GenerationRequest& request,
                                            GenerationConsumerMode consumer_mode,
                                            ninfer::GenerationObservationOptions observation,
                                            std::function<bool()> is_cancelled,
-                                           ContextCacheHints context_cache) const {
+                                           ContextCacheHints context_cache,
+                                           bool stream_tool_calls) const {
     return prepare_impl(request, consumer_mode, std::move(observation), std::move(is_cancelled),
                         std::move(context_cache),
                         options_.allow_prefix_reuse ? CacheParticipation::ReadWrite
                                                     : CacheParticipation::Disabled,
-                        DeadlinePolicy::ClientPendingTimeout);
+                        DeadlinePolicy::ClientPendingTimeout, stream_tool_calls);
 }
 
 PreparedRequest GenerationService::prepare_impl(const GenerationRequest& request,
@@ -374,13 +378,16 @@ PreparedRequest GenerationService::prepare_impl(const GenerationRequest& request
                                                 std::function<bool()> is_cancelled,
                                                 ContextCacheHints context_cache,
                                                 CacheParticipation cache_participation,
-                                                DeadlinePolicy deadline_policy) const {
+                                                DeadlinePolicy deadline_policy,
+                                                bool stream_tool_calls) const {
     PreparedRequest prepared;
     prepared.constraint_param               = request.constraint_param;
     for (const auto& tool : request.tools) prepared.tool_schema_params.push_back(tool.schema_param);
     const ResolvedPromptSemantics semantics = resolve_prompt_semantics(request, options_);
     ninfer::RequestOptions request_options  = to_request_options(
         request, options_, semantics, cache_participation == CacheParticipation::ReadWrite);
+    request_options.output.stream_tool_calls =
+        stream_tool_calls && consumer_mode == GenerationConsumerMode::Streaming;
     prepared.thinking_budget     = request_options.execution.thinking.budget;
     prepared.reasoning_effort    = semantics.reasoning_effort;
     prepared.preserve_thinking   = semantics.preserve_thinking;
@@ -490,6 +497,21 @@ int GenerationService::count_prompt_tokens(const GenerationRequest& request,
 
 GenerationOutcome GenerationService::run(PreparedRequest& prepared, const StreamSink* sink,
                                          std::function<bool()> is_cancelled) {
+    // A non-zero --keep-awake-after-ms re-arms that schedule on every exit and replaces a POST.
+    // With the flag at 0 a manual POST keeps running. Errors from the arm must not escape
+    // a destructor.
+    struct KeepAwakeGuard {
+        GenerationService* self;
+        ~KeepAwakeGuard() {
+            if (self->options_.keep_awake_after_ms == 0 || self->engine_ == nullptr) { return; }
+            try {
+                (void)self->engine_->keep_awake(
+                    {.duration = std::chrono::milliseconds(self->options_.keep_awake_after_ms),
+                     .every    = std::chrono::milliseconds(self->options_.keep_awake_every_ms),
+                     .burst    = std::chrono::milliseconds(self->options_.keep_awake_burst_ms)});
+            } catch (...) {}
+        }
+    } keep_awake_guard{this};
     std::unique_ptr<ServiceOutputSink> output_sink;
     if (sink != nullptr) { output_sink = std::make_unique<ServiceOutputSink>(*sink); }
     ninfer::OutputSink* public_sink = output_sink.get();

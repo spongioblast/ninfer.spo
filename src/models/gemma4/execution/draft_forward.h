@@ -33,25 +33,28 @@ struct Gemma4DraftWeights {
  * written, and every step of a round uses the same one. carry is BF16 [backbone,1]: on entry the
  * target's final-normed hidden state at `position` (first step) or the previous step's
  * projection, on exit this step's projection. next receives the argmax draft token. The token
- * embedding is the target's; its gather scales the rows by sqrt(backbone).
+ * embedding is the target's; its gather scales the rows by sqrt(backbone). top_logprob, when
+ * set, is FP32 [1] and receives the log-probability of that token. Null skips the write.
  */
 void gemma4_draft_step(const Tensor& token, const Tensor& position, Tensor& carry, Tensor& next,
                        const Gemma4Embedding& token_embedding, const Gemma4DraftWeights& draft,
                        std::span<const Gemma4CacheLayer> target_caches,
-                       ops::Bf16GemmContext& gemm, WorkspaceArena& workspace,
-                       cudaStream_t stream);
+                       ops::Bf16GemmContext& gemm, WorkspaceArena& workspace, cudaStream_t stream,
+                       Tensor* top_logprob = nullptr);
 
 /**
  * w draft steps in one pass, one per column. tokens and positions are I32 [w]; every position is
  * the last target position. carry_in and carry_out are BF16 [backbone,w] and may alias. top_ids
- * is I32 [k,w], the top-k draft tokens of each column. k == 1 is the argmax.
+ * is I32 [k,w], the top-k draft tokens of each column. k == 1 is the argmax. top_logprob, when
+ * set, is FP32 [width], the log-probability of each column's argmax, and requires k == 1.
+ * Null skips the write.
  */
 void gemma4_draft_steps(const Tensor& tokens, const Tensor& positions, const Tensor& carry_in,
-                        Tensor& carry_out, Tensor& top_ids, int k, const Gemma4Embedding& token_embedding,
-                        const Gemma4DraftWeights& draft,
+                        Tensor& carry_out, Tensor& top_ids, int k,
+                        const Gemma4Embedding& token_embedding, const Gemma4DraftWeights& draft,
                         std::span<const Gemma4CacheLayer> target_caches,
-                        ops::Bf16GemmContext& gemm, WorkspaceArena& workspace,
-                        cudaStream_t stream);
+                        ops::Bf16GemmContext& gemm, WorkspaceArena& workspace, cudaStream_t stream,
+                        Tensor* top_logprob = nullptr);
 
 [[nodiscard]] std::size_t gemma4_draft_workspace_bytes(const Gemma4DraftWeights& draft,
                                                        int columns = 1);

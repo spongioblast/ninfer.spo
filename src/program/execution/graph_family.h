@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace ninfer::program {
@@ -98,25 +99,58 @@ void validate_graph_profiles(const std::vector<Profile>& profiles, std::uint32_t
 }
 
 // Instantiates one executable per topology class and uploads every profile once, leaving each
-// topology on its first profile. With `warm`, the first profile of each topology is also prepared
-// through warm(min_execution_frontier, batch_size) and launched once.
+// topology on its first profile. A profile that cannot update into its class's executable moves
+// to a class split off from it (a new one if no split fits), since the planned classes may not
+// match the captured topology for every batch size. With `warm`, the first profile of each
+// topology is also prepared through warm(min_execution_frontier, batch_size) and launched once.
 template <class Warm>
 void instantiate_graph_family(DecodeGraphFamily& family, const char* label, DeviceContext& device,
                               Warm&& warm) {
     if (family.profiles.empty()) {
         throw std::logic_error(std::string(label) + " CUDA Graph family has no profiles");
     }
+    std::uint32_t next_class = 0;
+    for (const DecodeGraphProfile& profile : family.profiles) {
+        next_class = std::max(next_class, profile.topology_class + 1U);
+    }
+    // (planned class, split class) for every class split off at instantiation.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> splits;
+    const auto topology_of = [&](std::uint32_t topology_class) {
+        return std::find_if(family.topologies.begin(), family.topologies.end(),
+                            [&](const DecodeGraphTopology& topology) {
+                                return topology.topology_class == topology_class;
+                            });
+    };
+    const auto updates = [&](std::uint32_t topology_class, std::size_t index) {
+        DecodeGraphTopology& topology = *topology_of(topology_class);
+        try {
+            detail::update_graph_profile(topology, family.profiles[index], index, label);
+            return true;
+        } catch (const std::exception&) {
+            topology.installed_profile.reset();
+            return false;
+        }
+    };
     for (std::size_t i = 0; i < family.profiles.size(); ++i) {
         DecodeGraphProfile& profile = family.profiles[i];
         if (!profile.definition.ready()) {
             throw std::logic_error(std::string(label) + " CUDA Graph definition is empty");
         }
-        const auto existing =
-            std::find_if(family.topologies.begin(), family.topologies.end(),
-                         [&](const DecodeGraphTopology& topology) {
-                             return topology.topology_class == profile.topology_class;
-                         });
-        if (existing != family.topologies.end()) { continue; }
+        const std::uint32_t planned = profile.topology_class;
+        if (topology_of(planned) != family.topologies.end()) {
+            if (updates(planned, i)) { continue; }
+            bool placed = false;
+            for (const auto& [from, split] : splits) {
+                if (from == planned && updates(split, i)) {
+                    profile.topology_class = split;
+                    placed                 = true;
+                    break;
+                }
+            }
+            if (placed) { continue; }
+            profile.topology_class = next_class++;
+            splits.emplace_back(planned, profile.topology_class);
+        }
         family.topologies.emplace_back();
         DecodeGraphTopology& topology = family.topologies.back();
         topology.topology_class       = profile.topology_class;

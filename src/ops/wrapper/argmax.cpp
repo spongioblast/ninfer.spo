@@ -111,4 +111,17 @@ void shortlist_exact_argmax(const Tensor& hidden, const Tensor& approximate_logi
                                           id_map, candidate_ids, candidate_scores, out, stream);
 }
 
+void shortlist_candidate_probability(const Tensor& candidate_scores, Tensor& out,
+                                     cudaStream_t stream) {
+    if (candidate_scores.dtype != DType::FP32 || out.dtype != DType::FP32 ||
+        !candidate_scores.is_contiguous() || !out.is_contiguous() ||
+        candidate_scores.ne[0] <= 0 || candidate_scores.ne[1] <= 0 ||
+        candidate_scores.ne[2] != 1 || candidate_scores.ne[3] != 1 ||
+        out.ne[0] != candidate_scores.ne[1] || out.ne[1] != 1 || out.ne[2] != 1 ||
+        out.ne[3] != 1 || candidate_scores.data == nullptr || out.data == nullptr) {
+        throw std::invalid_argument("shortlist_candidate_probability: invalid tensor");
+    }
+    detail::shortlist_candidate_probability_launch(candidate_scores, out, stream);
+}
+
 } // namespace ninfer::ops

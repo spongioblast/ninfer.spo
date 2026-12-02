@@ -154,7 +154,8 @@ Package::create_v3_program(const LoadedModel& model, SequencePlan&& plan, Device
                            const StartupObserver& observer) {
     if (!model.impl_) { throw std::invalid_argument("Flash-Next loaded model is empty"); }
     return qwen3_8_flash_next::create_v3_program<detail::Variant>(
-        model.impl_->data.runtime, model.impl_->weights_profile, std::move(plan), device, observer);
+        model.impl_->data.runtime, model.impl_->weights_profile, std::move(plan), device, observer,
+        &model.impl_->data.backing);
 }
 
 } // namespace ninfer::models::qwen3_8_flash_next_125b_a6b

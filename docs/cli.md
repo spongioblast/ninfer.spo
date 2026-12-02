@@ -201,7 +201,7 @@ long-decode, and long-context inputs.
 
 ## Speculative decoding
 
-Speculative decoding is disabled by default. MTP takes `--draft-tokens auto` or 1..7. DFlash and DFlash2 take 1..15. Both masked-draft backends may be combined with `--vision`.
+Speculative decoding is disabled by default. MTP takes `--draft-tokens auto` or 1..15. A model may allow less (Qwen3.5 is 1..5). Flash-Next `auto` is a confidence window (default widest count 7; `--draft-window` raises a lone request). `--draft-confidence` is 0 or a value in (0, 1). For `--spec mtp --draft-tokens auto` it defaults to 0.25, and 0 turns the windows off. It is rejected with a fixed `--draft-tokens`. The gate needs CUDA graphs: `--no-cuda-graph`, or `NINFER_MTP_BATCH_GRAPHS=0` for a batch larger than one, leaves rounds on the statistics window. Gemma 4 `auto` is a fixed 6. DFlash and DFlash2 take 1..15. Both masked-draft backends may be combined with `--vision`.
 `--lm-head-draft` selects the optimized proposal head and requires a selected backend:
 
 ```bash

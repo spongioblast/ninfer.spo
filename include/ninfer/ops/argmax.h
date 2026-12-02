@@ -28,4 +28,9 @@ void shortlist_exact_argmax(const Tensor& hidden, const Tensor& approximate_logi
                             const std::int32_t* id_map, Tensor& candidate_ids,
                             Tensor& candidate_scores, Tensor& out, cudaStream_t stream);
 
+// Softmax probability of the best shortlist candidate per column, from the exact candidate scores
+// shortlist_exact_argmax left in `candidate_scores` [candidates,T]. `out` is contiguous FP32 [T].
+void shortlist_candidate_probability(const Tensor& candidate_scores, Tensor& out,
+                                     cudaStream_t stream);
+
 } // namespace ninfer::ops

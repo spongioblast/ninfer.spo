@@ -54,9 +54,16 @@ public:
     void note_timing(const ninfer::GenerationTimingObservation& timing);
     std::string reasoning_delta(const std::string& text);
     std::string content_delta(const std::string& text);
+    std::string tool_call_delta(const ninfer::ToolCallDelta& delta);
     std::vector<std::string> finish(const GenerationOutcome& outcome);
 
 private:
+    struct StreamedToolCall {
+        std::string id;
+        std::string name;
+        std::string arguments;
+    };
+
     nlohmann::json live_timings_json() const;
 
     OpenAIChatResponseIdentity identity_;
@@ -75,6 +82,7 @@ private:
     bool progress_started_                  = false;
     bool content_started_                   = false;
     bool finished_                          = false;
+    std::vector<StreamedToolCall> tool_calls_;
 };
 
 } // namespace ninfer::serve

@@ -10,7 +10,9 @@ See [CUDA synchronization](cli.md#cuda-synchronization) for `NINFER_CUDA_SYNC`.
 
 When `--model-id` is omitted, the server advertises the artifact's `metadata.name`, or the architecture name when none is stored. An explicit `--model-id` is only the public HTTP alias.
 
-Vision is off unless `--vision` is set. Media requests and token-count requests then fail with HTTP 400 `vision_disabled`, and the vision weights are not allocated. `--spec` (`mtp`, `dflash`, or `dflash2`) and `--draft-tokens` freeze the speculative backend at startup. Omitting `--spec` loads none. `--lm-head-draft` loads the proposal head. A later request cannot turn on a capability omitted at startup. The artifact needs the text backbone and the optional components selected for this process. Vision encode and prefill stay outside speculative decode.
+Vision is off unless `--vision` is set. Media requests and token-count requests then fail with HTTP 400 `vision_disabled`, and the vision weights are not allocated. `--spec` (`mtp`, `dflash`, or `dflash2`) and `--draft-tokens` freeze the speculative backend at startup. Omitting `--spec` loads none. With `--spec mtp --draft-tokens auto`, each round's window comes from the draft head's confidence: a request verifies the drafts whose joint acceptance chance stays at or above `--draft-confidence` (default 0.25, `0` turns it off), and drafting stops on the GPU once no request in the batch stays confident. A batched round is as wide as its most confident request. `--draft-window N` (7..15, default 7) is the widest window a lone request verifies; a batched round stays at 7, and a lane that held a wider draft verifies its first 7. The 0.25 default adds frames, an IF node, and batch graphs. With `--no-cuda-graph` the gate is not captured and rounds use the statistics window. `NINFER_MTP_BATCH_GRAPHS=0` captures these graphs for lone requests only; batched rounds then run eager with the statistics window, which saves some device memory. `--lm-head-draft` loads the proposal head. A later request cannot turn on a capability omitted at startup. The artifact needs the text backbone and the optional components selected for this process. Vision encode and prefill stay outside speculative decode.
+
+`NINFER_DRAFT_TRACE=<path>` appends one JSON line per verified MTP round. It also works for Gemma 4, with the line fields `w` (drafts), `a` (accepted), `s` (round seconds), and `p` (each draft's probability).
 
 Requests acquire KV pages as execution advances. If concurrent growth exhausts the pool, the scheduler can pause a request and restore it later.
 
@@ -52,7 +54,7 @@ The non-expert part needs about 12 GiB of VRAM with a 32k bf16 KV cache, one lan
 | `GET /v1/responses/{id}/input_items` | list that Response's normalized input Items |
 | `POST /v1/messages` | Anthropic-style message generation |
 | `POST /v1/messages/count_tokens` | checkpoint-native expanded input-token count |
-| `POST /v1/keep_awake` | keep the card at work between requests (Gemma 4 only) |
+| `POST /v1/keep_awake` | keep the card at work between requests (Gemma 4 and Flash-Next) |
 
 `GET /health` returns HTTP 200 with `{"status":"ok"}` while the Engine can accept work. After an
 Engine-wide failure it returns HTTP 503 with `{"status":"unavailable"}`. Temporary queue
@@ -61,10 +63,19 @@ saturation does not make the Engine unavailable. The endpoint remains unauthenti
 `POST /v1/keep_awake` takes `{"for_ms": 0..600000, "every_ms": 10..60000 (500), "burst_ms":
 1..1000 (30)}`. Until `for_ms` has passed, whenever the Engine has done nothing for `every_ms` it
 reads the model's weights for `burst_ms`, so the GPU's clocks stay up for the next request. A
-request that arrives stops a burst within one 64 MiB read. A new call replaces the previous one;
-`for_ms: 0` ends it. The answer is `{"supported":true,"remaining_ms":..,"bursts":..}`; a model
+request that arrives, or a new schedule, stops a burst at the next 64 MiB read. A new call replaces
+the previous one; `for_ms: 0` ends it. `--keep-awake-after-ms` (0..600000, default 0) arms the same
+schedule after every request, including an error or a cancel, when it is non-zero;
+`--keep-awake-every-ms` (10..60000, default 500) and `--keep-awake-burst-ms` (1..1000, default 30)
+are the gap and the burst. A later POST replaces the flag's schedule. The next finished request
+re-arms the flag when `--keep-awake-after-ms` is non-zero, including over a `for_ms: 0`. With the
+flag at 0, a finished request leaves the POST running until `for_ms` elapses or another POST
+replaces it. The answer is
+`{"supported":true,"remaining_ms":..,"bursts":..}`; a model
 that cannot answers 501 `unsupported`. Bursts under about 100 ms left an RTX PRO 6000 at P3;
 100 ms every 300 ms held P1 at about 105 W.
+
+`--rewrite-tail N` (0..4096, default 0) is Flash-Next only. `0` splits a prefill at every rewrite frontier. A positive N splits only at the last N, so older history runs in full chunks. That is faster and not bit-identical to the passes the live session ran. Cache matching still uses the full frontier list. A warm prefill is unchanged only when the uncached new turn contains at most N rewrite frontiers. A small N can also speed that turn up: tail 1 was about 40 ms faster.
 
 Every OpenAI-compatible response carries a unique `x-request-id` header, including streaming and
 error responses. Anthropic endpoints use their separate `request-id` contract.
@@ -300,7 +311,7 @@ For ordinary non-strict auto calls that need custom stops, select `tool_constrai
 Token limits and cancellation can still stop generation: only completed calls are published.
 A later call truncated by the token limit keeps `length`/`max_tokens`/Responses `incomplete` as the
 terminal status. Streaming publishes each completed call in the terminal event sequence;
-arguments are not streamed incrementally.
+arguments are not streamed incrementally on this constrained route.
 Assistant continuation may finish a partial call; a prefix containing a completed call is rejected.
 
 Messages enter the selected template in their input order. The maintained Qwen templates keep
@@ -449,8 +460,10 @@ OpenAI image and video sources may be HTTP(S) URLs or base64 data URLs.
 
 Text and media requests use one complete-prompt context contract. After chat-template rendering and
 media-token expansion, the result must fit Engine `--max-context`. The current Vision runtime also
-has a 32,768 merged-token envelope (131,072 raw patches); the effective Vision limit is therefore
-`min(--max-context, 32768)`. There is no fixed image/video item-count limit: item count is admitted
+has a per-prompt merged-token envelope: 131,072 (524,288 raw patches) for Qwen3.8 Flash-Next and
+32,768 for Qwen3.5. The effective Vision limit is the smaller of that envelope and `--max-context`.
+A single media item is limited to 16,384 merged tokens. The Flash-Next envelope needs
+`--media-live-mib` of at least 1,536. There is no fixed image/video item-count limit: item count is admitted
 through aggregate source-byte, decoded-pixel, raw-patch, Vision-token, and live-memory budgets.
 
 Media cache misses run as independent decode → resize → BF16-pack tasks on a bounded host worker
@@ -709,7 +722,18 @@ Function arguments use `response.function_call_arguments.delta` and `.done`. IDs
 and content indices remain stable, and concatenated deltas equal the terminal Item. Responses SSE
 does not emit the Chat Completions `[DONE]` sentinel. With tools enabled, ordinary answer text still
 streams immediately; only an ambiguous `<tool_call>` suffix or the structured tool region is held.
-On the unconstrained route, malformed tool markup is flushed back as ordinary text without losing bytes.
+Chat Completions can stream that region instead when the server is started with `--stream-tool-calls`
+(off by default): the function name is sent once `<function=NAME>` is complete, then argument JSON
+fragments follow. The flag does not apply to Responses, Anthropic Messages, non-streaming requests,
+or grammar-constrained calls. A call cut off by the output limit ends where it was streamed, with
+no repaired arguments, and `finish_reason` is `length`. Pi does not run that call: it treats
+`length` as a truncated turn before it validates arguments. On the unconstrained route, malformed
+tool markup is flushed back as ordinary text without losing bytes when no call from that region was
+already streamed. If a call was already streamed and the terminal parse then rejects the region
+(a duplicate parameter, trailing junk, and similar), or reads calls that differ from the streamed
+ones, on a normal stop, the server keeps the streamed
+calls and appends one trailing comma. The concatenated arguments are not valid JSON, so Pi reports
+an arguments error and does not run the call. `finish_reason` stays `tool_calls`.
 
 ### Local response state and resources
 
@@ -1129,8 +1153,9 @@ interval is resident time. Its `engine` observations describe resident Host/Devi
 `prefill` and `replay` describe this request's submitted work. Terminal `engine_timing` still covers
 the whole request.
 
-The work `gpu_seconds` measures Text prefill stream intervals, including their MTP/DFlash work;
-Vision encode, standalone bridges and exact-hit sampling fall outside that interval.
+On Qwen3.5, the work `gpu_seconds` measures Text prefill stream intervals, including their MTP/DFlash
+work. Flash-Next leaves `prefill.gpu_seconds` at 0; `prefill.wait_seconds` is the synchronised wait
+for that work. Vision encode, standalone bridges and exact-hit sampling fall outside that interval.
 `context_transfers` reports completed request-owned State/Main KV/backend KV copies by direction,
 using transfer-event time and bytes. GPU intervals overlap Host submission and waits, so they are
 separate evidence, not additional wall-time stages. Background reclamation remains Engine-wide.

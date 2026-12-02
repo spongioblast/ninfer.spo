@@ -74,7 +74,8 @@ void log_if_set(const RuntimeSwitches& switches) {
                        !switches.wake_margin_us && switches.round_stats == 0 &&
                        switches.expert_vram_gib == 0 && switches.expert_profile.empty() &&
                        switches.expert_cpu_threads == 0 && switches.expert_adapt &&
-                       switches.routing_dump.empty();
+                       switches.routing_dump.empty() && switches.draft_trace.empty() &&
+                       !switches.mtp_batch_graphs_off;
     if (quiet) { return; }
     std::fprintf(stderr, "ninfer switches:");
     if (switches.cuda_sync) { std::fprintf(stderr, " cuda_sync=%s", switches.cuda_sync->c_str()); }
@@ -125,6 +126,10 @@ void log_if_set(const RuntimeSwitches& switches) {
     if (!switches.routing_dump.empty()) {
         std::fprintf(stderr, " routing_dump=%s", switches.routing_dump.c_str());
     }
+    if (!switches.draft_trace.empty()) {
+        std::fprintf(stderr, " draft_trace=%s", switches.draft_trace.c_str());
+    }
+    if (switches.mtp_batch_graphs_off) { std::fprintf(stderr, " mtp_batch_graphs=off"); }
     std::fprintf(stderr, "\n");
 }
 
@@ -173,6 +178,8 @@ RuntimeSwitches& mutable_switches() {
         }
         if (env_string("NINFER_EXPERT_ADAPT") == "0") { out.expert_adapt = false; }
         out.routing_dump = env_string("NINFER_ROUTING_DUMP");
+        out.draft_trace  = env_string("NINFER_DRAFT_TRACE");
+        out.mtp_batch_graphs_off = env_string("NINFER_MTP_BATCH_GRAPHS") == "0";
         return out;
     }();
     return switches;

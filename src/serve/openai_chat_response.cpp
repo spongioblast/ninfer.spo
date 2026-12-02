@@ -221,13 +221,6 @@ std::string usage_chunk(const OpenAIChatResponseIdentity& identity, const Comple
     return event(std::move(payload));
 }
 
-void require_prefix(std::string_view complete, std::string_view streamed, const char* channel) {
-    if (!complete.starts_with(streamed)) {
-        throw std::logic_error(std::string("streamed ") + channel +
-                               " does not match terminal output");
-    }
-}
-
 } // namespace
 
 OpenAIChatResponseIdentity make_openai_chat_response_identity(std::string model) {
@@ -360,13 +353,34 @@ std::string OpenAIChatStream::content_delta(const std::string& text) {
     return chunk(identity_, Json{{"content", text}}, nullptr, include_usage_, live_timings_json());
 }
 
+std::string OpenAIChatStream::tool_call_delta(const ninfer::ToolCallDelta& delta) {
+    if (!started_ || finished_) {
+        throw std::logic_error("invalid OpenAI Chat tool-call delta state");
+    }
+    content_started_ = true;
+    Json call        = {{"index", delta.index}};
+    Json function    = Json::object();
+    if (delta.index == tool_calls_.size()) {
+        if (delta.name.empty()) { throw std::logic_error("tool call started without a name"); }
+        tool_calls_.push_back(StreamedToolCall{new_openai_chat_tool_call_id(), delta.name, {}});
+        call["id"]       = tool_calls_.back().id;
+        call["type"]     = "function";
+        function["name"] = delta.name;
+    } else if (static_cast<std::size_t>(delta.index) + 1 != tool_calls_.size()) {
+        throw std::logic_error("tool-call deltas are out of order");
+    }
+    tool_calls_[delta.index].arguments += delta.arguments;
+    function["arguments"] = delta.arguments;
+    call["function"]      = std::move(function);
+    return chunk(identity_, Json{{"tool_calls", Json::array({std::move(call)})}}, nullptr,
+                 include_usage_, live_timings_json());
+}
+
 std::vector<std::string> OpenAIChatStream::finish(const GenerationOutcome& outcome) {
     if (!started_ || finished_) {
         throw std::logic_error("invalid OpenAI Chat stream finish state");
     }
     finished_ = true;
-    require_prefix(outcome.reasoning, reasoning_, "reasoning");
-    require_prefix(outcome.text, content_, "content");
 
     const Json constraint     = product::constraint_observation_json(outcome.constraint);
     const Json final_timings  = timings_json(outcome_timings(outcome));
@@ -375,24 +389,61 @@ std::vector<std::string> OpenAIChatStream::finish(const GenerationOutcome& outco
                                     ? Json(nullptr)
                                     : Json{{"recorded", true}, {"record_id", outcome.capture_record_id}};
     std::vector<std::string> events;
-    const std::string reasoning_suffix = outcome.reasoning.substr(reasoning_.size());
-    if (!reasoning_suffix.empty()) {
-        if (content_started_) {
-            throw std::logic_error("terminal reasoning appeared after streamed content");
+    // A mismatch is model-visible output on this HTTP thread. Keep the bytes already sent and
+    // finish the stream; do not throw out of the request.
+    if (outcome.reasoning.starts_with(reasoning_)) {
+        const std::string reasoning_suffix = outcome.reasoning.substr(reasoning_.size());
+        if (!reasoning_suffix.empty() && !content_started_) {
+            events.push_back(chunk(identity_, Json{{"reasoning_content", reasoning_suffix}}, nullptr,
+                                   include_usage_, output_timings));
         }
-        events.push_back(chunk(identity_, Json{{"reasoning_content", reasoning_suffix}}, nullptr,
-                               include_usage_, output_timings));
     }
-    const std::string content_suffix = outcome.text.substr(content_.size());
-    if (!content_suffix.empty()) {
-        events.push_back(chunk(identity_, Json{{"content", content_suffix}}, nullptr,
-                               include_usage_, output_timings));
+    if (outcome.text.starts_with(content_)) {
+        const std::string content_suffix = outcome.text.substr(content_.size());
+        if (!content_suffix.empty()) {
+            events.push_back(chunk(identity_, Json{{"content", content_suffix}}, nullptr,
+                                   include_usage_, output_timings));
+        }
     }
 
     if (!outcome.tool_calls.empty()) {
-        const std::vector<ToolCall> calls = materialize_tool_calls(outcome.tool_calls);
-        events.push_back(chunk(identity_, Json{{"tool_calls", tool_calls_json(calls, true)}},
-                               nullptr, include_usage_, output_timings));
+        if (tool_calls_.empty()) {
+            const std::vector<ToolCall> calls = materialize_tool_calls(outcome.tool_calls);
+            events.push_back(chunk(identity_, Json{{"tool_calls", tool_calls_json(calls, true)}},
+                                   nullptr, include_usage_, output_timings));
+        } else {
+            for (std::size_t index = 0; index < outcome.tool_calls.size(); ++index) {
+                const ninfer::GeneratedToolCall& generated = outcome.tool_calls[index];
+                if (index < tool_calls_.size()) {
+                    const StreamedToolCall& streamed = tool_calls_[index];
+                    if (streamed.name != generated.name ||
+                        !generated.arguments_json.starts_with(streamed.arguments)) {
+                        continue;
+                    }
+                    const std::string suffix =
+                        generated.arguments_json.substr(streamed.arguments.size());
+                    if (!suffix.empty()) {
+                        events.push_back(chunk(
+                            identity_,
+                            Json{{"tool_calls",
+                                  Json::array({Json{
+                                      {"index", static_cast<int>(index)},
+                                      {"function", Json{{"arguments", suffix}}},
+                                  }})}},
+                            nullptr, include_usage_, output_timings));
+                    }
+                } else {
+                    Json value{{"id", new_openai_chat_tool_call_id()},
+                               {"type", "function"},
+                               {"function", Json{{"name", generated.name},
+                                                 {"arguments", generated.arguments_json}}}};
+                    value["index"] = static_cast<int>(index);
+                    events.push_back(
+                        chunk(identity_, Json{{"tool_calls", Json::array({std::move(value)})}},
+                              nullptr, include_usage_, output_timings));
+                }
+            }
+        }
         events.push_back(chunk(identity_, Json::object(), finish_reason(outcome), include_usage_,
                                include_usage_ ? Json(nullptr) : final_timings,
                                include_usage_ ? Json(nullptr) : constraint,

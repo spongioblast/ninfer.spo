@@ -14,6 +14,10 @@ namespace ninfer {
 struct DeviceContext;
 }
 
+namespace ninfer::artifact {
+class MaterializedArtifact;
+}
+
 namespace ninfer::models::qwen3_8_flash_next {
 
 enum class TextPhase {
@@ -99,6 +103,7 @@ template <class Variant>
 [[nodiscard]] std::unique_ptr<v3::Program>
 create_v3_program(const typename Variant::ModelView& model,
                   typename Variant::WeightsProfile weights_profile, SequencePlan<Variant>&& plan,
-                  DeviceContext& device, const StartupObserver& startup_observer);
+                  DeviceContext& device, const StartupObserver& startup_observer,
+                  const artifact::MaterializedArtifact* weights = nullptr);
 
 } // namespace ninfer::models::qwen3_8_flash_next

@@ -1,8 +1,10 @@
 #pragma once
 
 // Implements: include/ninfer/ops/target_logprobs.h
+//             include/ninfer/ops/top_probability.h
 // Match: contiguous BF16 [physical_rows,C], I32 [C], and FP32 [C].
 // Algorithm assumptions: one 256-thread CTA performs a stable two-pass logsumexp per column.
+// kAsProbability stores exp of that log-probability; otherwise the log-probability itself.
 
 #include "ops/common/warp.cuh"
 
@@ -38,7 +40,7 @@ __device__ __forceinline__ float target_logprobs_block_max(float value) {
     return result;
 }
 
-template <int BlockSize>
+template <int BlockSize, bool kAsProbability>
 __launch_bounds__(BlockSize) __global__
     void target_logprobs_kernel(const __nv_bfloat16* logits, const std::int32_t* target_ids,
                                 float* output, std::int32_t valid_rows,
@@ -61,8 +63,13 @@ __launch_bounds__(BlockSize) __global__
     __shared__ float warp_sums[BlockSize / kWarpSize];
     const float sum = block_reduce_sum<BlockSize>(local_sum, warp_sums);
     if (threadIdx.x == 0) {
-        const float target = __bfloat162float(logits[base + target_ids[column]]);
-        output[column]     = target - maximum - logf(sum);
+        const float target  = __bfloat162float(logits[base + target_ids[column]]);
+        const float logprob = target - maximum - logf(sum);
+        if constexpr (kAsProbability) {
+            output[column] = expf(logprob);
+        } else {
+            output[column] = logprob;
+        }
     }
 }
 

@@ -49,12 +49,16 @@ void mtp_prepare_next_round(const Tensor& verify_ids, const Tensor& next_anchors
                             const Tensor& rope_deltas, Tensor& alignment_ids, Tensor& next_extents,
                             Tensor& ar_positions, Tensor& ar_rope_positions,
                             Tensor& ar_valid_columns, std::int32_t max_context,
-                            cudaStream_t stream) {
+                            cudaStream_t stream, std::int32_t proposal_drafts) {
     constexpr const char* op = "mtp_prepare_next_round";
     const std::int32_t T     = verify_ids.ne[0];
     const std::int32_t batch = verify_ids.ne[1];
     if (T < 2 || T > 16) {
         throw std::invalid_argument("mtp_prepare_next_round: T must be in [2,16]");
+    }
+    const std::int32_t proposal = proposal_drafts == 0 ? T - 1 : proposal_drafts;
+    if (proposal < 1 || proposal > 15) {
+        throw std::invalid_argument("mtp_prepare_next_round: proposal_drafts must be in [1,15]");
     }
     if (batch < 1) { throw std::invalid_argument("mtp_prepare_next_round: B must be positive"); }
     if (max_context <= 0) {
@@ -69,7 +73,7 @@ void mtp_prepare_next_round(const Tensor& verify_ids, const Tensor& next_anchors
     require_vector(rope_deltas, DType::I32, batch, op, "rope_deltas");
     require_matrix(alignment_ids, DType::I32, T, batch, op, "alignment_ids");
     require_vector(next_extents, DType::I32, batch, op, "next_extents");
-    const std::int32_t steps = std::max(T - 2, 1);
+    const std::int32_t steps = std::max(proposal - 1, 1);
     require_row_pitched_matrix(ar_positions, batch, steps, op, "ar_positions");
     require_row_pitched_matrix(ar_rope_positions, batch, steps, op, "ar_rope_positions");
     require_row_pitched_matrix(ar_valid_columns, batch, steps, op, "ar_valid_columns");
@@ -81,7 +85,32 @@ void mtp_prepare_next_round(const Tensor& verify_ids, const Tensor& next_anchors
     detail::mtp_prepare_next_round_launch(verify_ids, next_anchors, accepted, updated_frontiers,
                                           remaining_budgets, licensed_counts, rope_deltas,
                                           alignment_ids, next_extents, ar_positions,
-                                          ar_rope_positions, ar_valid_columns, max_context, stream);
+                                          ar_rope_positions, ar_valid_columns, max_context,
+                                          proposal, stream);
+}
+
+void mtp_draft_confidence_gate(cudaGraphConditionalHandle handle, const Tensor& probabilities,
+                               std::int32_t step, const Tensor& threshold, Tensor& produced,
+                               cudaStream_t stream) {
+    constexpr const char* op = "mtp_draft_confidence_gate";
+    constexpr std::int64_t element = sizeof(float);
+    if (probabilities.dtype != DType::FP32 || probabilities.data == nullptr ||
+        probabilities.ne[0] < 1 || step < 0 || step >= probabilities.ne[1] ||
+        probabilities.nb[0] != element || probabilities.nb[1] % element != 0 ||
+        probabilities.nb[1] < probabilities.ne[0] * element) {
+        throw std::invalid_argument(std::string(op) + ": invalid probabilities");
+    }
+    if (threshold.dtype != DType::FP32 || threshold.data == nullptr ||
+        threshold.numel() < probabilities.ne[0]) {
+        throw std::invalid_argument(std::string(op) + ": threshold must be FP32 [B]");
+    }
+    if (produced.dtype != DType::I32 || produced.data == nullptr ||
+        produced.numel() < probabilities.ne[0]) {
+        throw std::invalid_argument(std::string(op) + ": produced must be I32 [B]");
+    }
+    detail::mtp_draft_confidence_gate_launch(
+        handle, probabilities, static_cast<std::int32_t>(probabilities.nb[1] / element), step,
+        threshold, produced, stream);
 }
 
 } // namespace ninfer::ops

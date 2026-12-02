@@ -901,8 +901,11 @@ int test_stream_response() {
     OpenAIChatStream mismatch(identity(), false);
     (void)mismatch.start();
     (void)mismatch.content_delta("different");
-    failures += check(throws_logic([&] { (void)mismatch.finish(outcome); }),
-                      "stream encoder rejects terminal/content divergence");
+    const std::vector<std::string> mismatch_events = mismatch.finish(outcome);
+    failures += check(mismatch_events.size() == 2 && mismatch_events.back() == "data: [DONE]\n\n" &&
+                          parse_sse(mismatch_events[0])["choices"][0]["finish_reason"] == "stop" &&
+                          parse_sse(mismatch_events[0])["choices"][0]["delta"].empty(),
+                      "a content mismatch ends the stream without replacing streamed text");
 
     OpenAIChatStream tool_stream(identity(), false);
     (void)tool_stream.start();
@@ -1089,6 +1092,144 @@ int test_keep_awake_request() {
     return failures;
 }
 
+int test_streamed_tool_call_deltas() {
+    int failures = 0;
+    OpenAIChatStream stream(identity(), false);
+    failures += check(throws_logic([&] {
+                          (void)stream.tool_call_delta(
+                              ninfer::ToolCallDelta{.index = 0, .name = "Edit", .arguments = "{"});
+                      }),
+                      "tool-call delta before start was accepted");
+    (void)stream.start();
+    failures += check(throws_logic([&] {
+                          (void)stream.tool_call_delta(
+                              ninfer::ToolCallDelta{.index = 0, .arguments = "{"});
+                      }),
+                      "tool call started without a name");
+
+    const Json first = parse_sse(stream.tool_call_delta(
+        ninfer::ToolCallDelta{.index = 0, .name = "Edit", .arguments = "{"}));
+    const Json& opened = first["choices"][0]["delta"]["tool_calls"][0];
+    const std::string id = opened["id"].get<std::string>();
+    failures += check(opened["index"] == 0 && id.starts_with("call_") && opened["type"] == "function" &&
+                          opened["function"]["name"] == "Edit" && opened["function"]["arguments"] == "{",
+                      "first tool-call delta carries index, id, type, name, and arguments");
+
+    const Json later = parse_sse(stream.tool_call_delta(
+        ninfer::ToolCallDelta{.index = 0, .arguments = "\"a\":1"}));
+    const Json& fragment = later["choices"][0]["delta"]["tool_calls"][0];
+    failures += check(fragment["index"] == 0 && !fragment.contains("id") && !fragment.contains("type") &&
+                          !fragment["function"].contains("name") &&
+                          fragment["function"]["arguments"] == "\"a\":1",
+                      "later tool-call delta carries only index and the argument fragment");
+    failures += check(throws_logic([&] {
+                          (void)stream.tool_call_delta(
+                              ninfer::ToolCallDelta{.index = 2, .name = "Skip", .arguments = "{}"});
+                      }),
+                      "out-of-order tool-call delta was accepted");
+
+    const Json second = parse_sse(stream.tool_call_delta(
+        ninfer::ToolCallDelta{.index = 1, .name = "Read", .arguments = "{}"}));
+    const Json& other = second["choices"][0]["delta"]["tool_calls"][0];
+    failures += check(other["index"] == 1 && other["function"]["name"] == "Read" &&
+                          other["id"].get<std::string>().starts_with("call_") &&
+                          other["id"].get<std::string>() != id,
+                      "second call is a new indexed tool-call delta");
+
+    GenerationOutcome outcome;
+    outcome.finish_reason = ninfer::FinishReason::StopToken;
+    outcome.tool_calls.push_back(
+        ninfer::GeneratedToolCall{.name = "Edit", .arguments_json = R"({"a":1})"});
+    outcome.tool_calls.push_back(ninfer::GeneratedToolCall{.name = "Read", .arguments_json = "{}"});
+    const std::vector<std::string> done = stream.finish(outcome);
+    failures += check(done.size() == 3, "a streamed suffix is one chunk before the finish reason");
+    const Json suffix = parse_sse(done[0])["choices"][0]["delta"]["tool_calls"][0];
+    failures += check(suffix["index"] == 0 && !suffix.contains("id") && !suffix.contains("type") &&
+                          suffix["function"]["arguments"] == "}" && !suffix["function"].contains("name"),
+                      "finish sends only the unsent argument suffix");
+    failures += check(parse_sse(done[1])["choices"][0]["finish_reason"] == "tool_calls" &&
+                          done.back() == "data: [DONE]\n\n",
+                      "tool-call stream still ends with the finish reason");
+
+    OpenAIChatStream held(identity(), false);
+    (void)held.start();
+    (void)held.tool_call_delta(
+        ninfer::ToolCallDelta{.index = 0, .name = "Edit", .arguments = R"({"a":1})"});
+    const std::vector<std::string> held_events = held.finish(outcome);
+    failures += check(held_events.size() == 3, "an unstreamed call is one whole chunk");
+    const Json whole = parse_sse(held_events[0])["choices"][0]["delta"]["tool_calls"][0];
+    failures += check(whole["index"] == 1 && whole["type"] == "function" &&
+                          whole["function"]["name"] == "Read" && whole["function"]["arguments"] == "{}" &&
+                          whole["id"].get<std::string>().starts_with("call_"),
+                      "a call that never streamed is sent whole");
+
+    OpenAIChatStream mismatch(identity(), false);
+    (void)mismatch.start();
+    (void)mismatch.tool_call_delta(
+        ninfer::ToolCallDelta{.index = 0, .name = "Edit", .arguments = R"({"a":)"});
+    GenerationOutcome diverged;
+    diverged.finish_reason = ninfer::FinishReason::StopToken;
+    diverged.tool_calls.push_back(
+        ninfer::GeneratedToolCall{.name = "Edit", .arguments_json = R"({"b":1})"});
+    const std::vector<std::string> diverged_events = mismatch.finish(diverged);
+    failures += check(diverged_events.size() == 2 && diverged_events.back() == "data: [DONE]\n\n" &&
+                          parse_sse(diverged_events[0])["choices"][0]["finish_reason"] == "tool_calls" &&
+                          parse_sse(diverged_events[0])["choices"][0]["delta"].empty(),
+                      "a mismatching argument prefix ends the stream on the bytes already sent");
+
+    OpenAIChatStream renamed(identity(), false);
+    (void)renamed.start();
+    (void)renamed.tool_call_delta(
+        ninfer::ToolCallDelta{.index = 0, .name = "Edit", .arguments = "{}"});
+    GenerationOutcome other_name;
+    other_name.finish_reason = ninfer::FinishReason::StopToken;
+    other_name.tool_calls.push_back(
+        ninfer::GeneratedToolCall{.name = "Read", .arguments_json = "{}"});
+    const std::vector<std::string> renamed_events = renamed.finish(other_name);
+    failures += check(renamed_events.size() == 2 && renamed_events.back() == "data: [DONE]\n\n" &&
+                          parse_sse(renamed_events[0])["choices"][0]["delta"].empty(),
+                      "a mismatching streamed tool name ends the stream without a replacement");
+
+    OpenAIChatStream limited(identity(), false);
+    (void)limited.start();
+    (void)limited.tool_call_delta(
+        ninfer::ToolCallDelta{.index = 0, .name = "Edit", .arguments = R"({"a":)"});
+    GenerationOutcome limited_outcome;
+    limited_outcome.finish_reason = ninfer::FinishReason::OutputLimit;
+    limited_outcome.tool_calls.push_back(
+        ninfer::GeneratedToolCall{.name = "Edit", .arguments_json = R"({"a":1})"});
+    const std::vector<std::string> limited_events = limited.finish(limited_outcome);
+    failures += check(limited_events.size() == 3 &&
+                          parse_sse(limited_events[0])["choices"][0]["delta"]["tool_calls"][0]
+                                    ["function"]["arguments"] == "1}" &&
+                          parse_sse(limited_events[1])["choices"][0]["finish_reason"] == "length" &&
+                          limited_events.back() == "data: [DONE]\n\n",
+                      "a streamed partial call cut by the output limit finishes with length");
+
+    OpenAIChatStream rejected(identity(), false);
+    (void)rejected.start();
+    (void)rejected.tool_call_delta(ninfer::ToolCallDelta{
+        .index = 0, .name = "bash", .arguments = R"({"command":"hi"})"});
+    GenerationOutcome rejected_outcome;
+    rejected_outcome.finish_reason = ninfer::FinishReason::StopToken;
+    rejected_outcome.tool_calls.push_back(ninfer::GeneratedToolCall{
+        .name = "bash", .arguments_json = R"({"command":"hi"},)"});
+    const std::vector<std::string> rejected_events = rejected.finish(rejected_outcome);
+    const std::string tail =
+        parse_sse(rejected_events[0])["choices"][0]["delta"]["tool_calls"][0]["function"]["arguments"]
+            .get<std::string>();
+    bool rejected_parses = true;
+    try {
+        rejected_parses = Json::parse(std::string(R"({"command":"hi"})") + tail).is_object();
+    } catch (const Json::exception&) { rejected_parses = false; }
+    failures += check(rejected_events.size() == 3 && tail == "," && !rejected_parses &&
+                          parse_sse(rejected_events[1])["choices"][0]["finish_reason"] ==
+                              "tool_calls" &&
+                          rejected_events.back() == "data: [DONE]\n\n",
+                      "a rejected streamed call closes with arguments that do not parse");
+    return failures;
+}
+
 } // namespace
 
 int main() {
@@ -1105,6 +1246,7 @@ int main() {
     failures += test_stops_and_ranges();
     failures += test_aggregate_response();
     failures += test_stream_response();
+    failures += test_streamed_tool_call_deltas();
     failures += test_stream_observations();
     failures += test_common_objects();
     failures += test_activation_fields();

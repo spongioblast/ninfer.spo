@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -136,11 +137,39 @@ void test_issue_20_unaligned_jpeg() {
     }
 }
 
+// A JPEG whose leading bytes look like MPEG-TS packets made FFmpeg's content probe pick the mpegts
+// demuxer, which then failed with "End of file". Fake packets in a COM segment reproduce it.
+void test_jpeg_resembling_mpegts() {
+    const std::vector<std::uint8_t> jpeg = decode_base64(issue_20_jpeg_base64);
+    constexpr std::size_t packet_size     = 188;
+    constexpr std::size_t packets         = 16;
+    std::vector<std::uint8_t> comment;
+    for (std::size_t i = 0; i < packets; ++i) {
+        const auto counter = static_cast<std::uint8_t>(0x10U | (i & 15U));
+        comment.insert(comment.end(), {0x47, 0x00, 0x00, counter});
+        comment.insert(comment.end(), packet_size - 4, 0xff);
+    }
+    const std::size_t segment_length = comment.size() + 2;
+    std::vector<std::uint8_t> encoded(jpeg.begin(), jpeg.begin() + 2);
+    encoded.insert(encoded.end(), {0xff, 0xfe, static_cast<std::uint8_t>(segment_length >> 8U),
+                                   static_cast<std::uint8_t>(segment_length & 0xffU)});
+    encoded.insert(encoded.end(), comment.begin(), comment.end());
+    encoded.insert(encoded.end(), jpeg.begin() + 2, jpeg.end());
+
+    const ninfer::media::decode::ImageInfo info = ninfer::media::decode::inspect_image(encoded, {});
+    const ninfer::media::decode::Image image    = ninfer::media::decode::decode_image(encoded, {});
+    if (info.width != 300 || info.height != 200 || image.width != 300 || image.height != 200) {
+        throw std::runtime_error("JPEG resembling MPEG-TS decoded with wrong dimensions");
+    }
+    expect_pixel(image, 150, 100, {255, 200, 1}, 4);
+}
+
 } // namespace
 
 int main() {
     try {
         test_issue_20_unaligned_jpeg();
+        test_jpeg_resembling_mpegts();
         std::cout << "ok\n";
         return 0;
     } catch (const std::exception& error) {

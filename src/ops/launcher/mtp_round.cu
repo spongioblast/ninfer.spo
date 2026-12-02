@@ -15,7 +15,8 @@ void mtp_prepare_next_round_launch(const Tensor& verify_ids, const Tensor& next_
                                    const Tensor& rope_deltas, Tensor& alignment_ids,
                                    Tensor& next_extents, Tensor& ar_positions,
                                    Tensor& ar_rope_positions, Tensor& ar_valid_columns,
-                                   std::int32_t max_context, cudaStream_t stream) {
+                                   std::int32_t max_context, std::int32_t proposal,
+                                   cudaStream_t stream) {
     constexpr int kBlock = 32;
     const int k          = verify_ids.ne[0] - 1;
     const int batch      = verify_ids.ne[1];
@@ -35,7 +36,18 @@ void mtp_prepare_next_round_launch(const Tensor& verify_ids, const Tensor& next_
         static_cast<std::int32_t*>(next_extents.data),
         static_cast<std::int32_t*>(ar_positions.data),
         static_cast<std::int32_t*>(ar_rope_positions.data),
-        static_cast<std::int32_t*>(ar_valid_columns.data), k, ar_step_stride, max_context);
+        static_cast<std::int32_t*>(ar_valid_columns.data), k, proposal, ar_step_stride,
+        max_context);
+    CUDA_CHECK(cudaGetLastError());
+}
+
+void mtp_draft_confidence_gate_launch(cudaGraphConditionalHandle handle,
+                                      const Tensor& probabilities, std::int32_t stride,
+                                      std::int32_t step, const Tensor& threshold,
+                                      Tensor& produced, cudaStream_t stream) {
+    mtp_draft_confidence_gate_kernel<<<1, 1, 0, stream>>>(
+        handle, static_cast<const float*>(probabilities.data), stride, probabilities.ne[0], step,
+        static_cast<const float*>(threshold.data), static_cast<std::int32_t*>(produced.data));
     CUDA_CHECK(cudaGetLastError());
 }
 

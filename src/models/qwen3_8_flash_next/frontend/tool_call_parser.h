@@ -68,7 +68,10 @@ parse_qwen_tool_call_output(const std::string& text, std::size_t max_tool_name_l
 
 // Incrementally publishes bytes that are provably outside a possible terminal Qwen tool-call
 // suffix. At terminal time, valid calls are retained structurally; malformed output is restored
-// verbatim.
+// verbatim when nothing was streamed. With stream_calls, each call's name and argument JSON are
+// published as the markup becomes unambiguous. A matching terminal parse is the authority. A
+// rejected region keeps the streamed calls and appends one byte so the arguments are not valid
+// JSON. An internal scanner inconsistency stops further deltas and does not throw.
 class ToolCallOutputDecoder {
 public:
     struct Terminal {
@@ -78,13 +81,45 @@ public:
     };
 
     ToolCallOutputDecoder(std::shared_ptr<const ToolCallOutputContract> contract,
-                          std::size_t max_tool_name_length);
+                          std::size_t max_tool_name_length, bool stream_calls = false);
 
-    [[nodiscard]] std::string feed(std::string_view text);
+    // `calls` receives one coalesced delta per call this feed advanced. Null leaves deltas unpublished.
+    [[nodiscard]] std::string feed(std::string_view text,
+                                   std::vector<ToolCallDelta>* calls = nullptr);
     [[nodiscard]] Terminal finish();
     [[nodiscard]] std::size_t tool_call_progress_bytes() const noexcept;
 
 private:
+    enum class ScanState : std::uint8_t {
+        ExpectCallOpen,
+        ExpectFunction,
+        ExpectParameter,
+        BufferedValue,
+        StringValue,
+        ExpectCallClose,
+    };
+
+    struct StreamedCall {
+        std::string name;
+        std::string arguments_sent;
+        std::vector<std::string> parameter_names_seen;
+        bool any_parameter_emitted = false;
+    };
+
+    enum class ScanStep : std::uint8_t { NeedMore, Advanced, Broken };
+
+    void scan(std::vector<ToolCallDelta>& calls);
+    [[nodiscard]] ScanStep next_step(std::vector<ToolCallDelta>& pending);
+    [[nodiscard]] ScanStep expect_call_open();
+    [[nodiscard]] ScanStep expect_function(std::vector<ToolCallDelta>& pending);
+    [[nodiscard]] ScanStep expect_parameter(std::vector<ToolCallDelta>& pending);
+    [[nodiscard]] ScanStep buffered_value(std::vector<ToolCallDelta>& pending);
+    [[nodiscard]] ScanStep string_value(std::vector<ToolCallDelta>& pending);
+    [[nodiscard]] ScanStep expect_call_close();
+    [[nodiscard]] bool append_arguments(std::vector<ToolCallDelta>& pending,
+                                        std::string_view fragment);
+    void skip_scan_whitespace();
+
     std::shared_ptr<const ToolCallOutputContract> contract_;
     std::string trailing_whitespace_;
     std::string tool_region_;
@@ -92,6 +127,18 @@ private:
     std::size_t max_tool_name_length_ = 0;
     bool saw_tool_marker_             = false;
     bool finished_                    = false;
+    bool stream_calls_                = false;
+    std::size_t scan_                 = 0;
+    ScanState scan_state_             = ScanState::ExpectCallOpen;
+    bool broken_                      = false;
+    std::vector<StreamedCall> streamed_;
+    std::size_t value_begin_          = 0;
+    std::size_t released_             = 0;
+    std::size_t framing_skip_         = 0;
+    bool framing_checked_             = false;
+    std::string parameter_name_;
+    const ToolCallOutputContract::Parameter* parameter_ = nullptr;
+    const ToolCallOutputContract::Tool* tool_           = nullptr;
 };
 
 } // namespace ninfer::models::qwen3_8_flash_next::frontend_internal

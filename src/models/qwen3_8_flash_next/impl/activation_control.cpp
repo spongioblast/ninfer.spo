@@ -153,11 +153,15 @@ void ActivationControl::configure(const EngineOptions& options, std::string_view
     options_ = options;
     if (!options.capture_path.empty()) {
         const auto& speculative = options.speculative;
-        host_.completion_capacity =
-            speculative.backend != SpeculativeBackend::Mtp ? 1
+        // --draft-window raises the capture row with the lone-request cap.
+        const std::uint32_t drafts =
+            speculative.backend != SpeculativeBackend::Mtp ? 0U
             : speculative.adaptive_draft_tokens
-                ? static_cast<int>(qwen3_8_flash_next::kMtpDecodeMaximumWidth)
-                : static_cast<int>(speculative.draft_tokens) + 1;
+                ? (speculative.draft_window != 0 ? speculative.draft_window
+                                                 : kDefaultAdaptiveMtpDraftWindow)
+                : speculative.draft_tokens;
+        host_.completion_capacity =
+            speculative.backend != SpeculativeBackend::Mtp ? 1 : static_cast<int>(drafts) + 1;
         const auto count = static_cast<std::size_t>(options.max_concurrency) *
                            (1 + host_.completion_capacity) * 48;
         samples_         = std::make_unique<DeviceBuffer>(count * ops::kActivationElements * 4);
