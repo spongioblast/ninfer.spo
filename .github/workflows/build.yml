@@ -17,8 +17,16 @@ jobs:
 
       - name: FFmpeg
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip"
+          # BtbN replaces the point release behind "latest" (9.0 became 9.1), so take the newest 9.x.
+          $names = gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest --jq ".assets[].name"
+          $name = $names | Where-Object { $_ -match '^ffmpeg-n9\.\d+-latest-win64-lgpl-shared-9\.\d+\.zip$' } |
+            Sort-Object { [version]($_ -replace '^ffmpeg-n(9\.\d+)-.*$', '$1') } | Select-Object -Last 1
+          if (-not $name) { throw "no FFmpeg 9.x win64 lgpl shared build in BtbN's latest release" }
+          Write-Host $name
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$name"
           $zip = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
           Invoke-WebRequest -Uri $url -OutFile $zip
           $stage = Join-Path $env:RUNNER_TEMP "ffmpeg-src"
