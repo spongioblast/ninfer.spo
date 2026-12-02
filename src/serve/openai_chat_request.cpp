@@ -845,6 +845,12 @@ void parse_output_limit(const Json& body, const RequestLimits& limits, OpenAICha
     } else {
         output.generation.max_tokens = limits.default_max_tokens;
     }
+    if (const std::optional<int> calls = optional_int(body, "tool_call_max_tokens")) {
+        if (*calls < 1) {
+            bad_request("tool_call_max_tokens must be at least 1", "tool_call_max_tokens");
+        }
+        output.generation.tool_call_max_tokens = static_cast<std::uint32_t>(*calls);
+    }
 }
 
 } // namespace

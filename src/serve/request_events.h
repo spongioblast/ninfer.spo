@@ -21,6 +21,7 @@ struct RequestLogContext {
     std::size_t media_item_count            = 0;
     int requested_output_tokens             = 0;
     bool requested_output_tokens_client_set = false;
+    std::optional<std::uint32_t> tool_call_max_tokens;
     std::size_t tool_count                  = 0;
     ToolChoice tool_choice;
     bool has_tool_history = false;

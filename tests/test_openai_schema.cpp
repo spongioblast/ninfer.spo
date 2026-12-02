@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -1022,11 +1023,50 @@ int test_activation_fields() {
     return failures;
 }
 
+int test_tool_call_limit() {
+    int failures = 0;
+    Json body                    = base_request();
+    body["max_tokens"]           = 150;
+    body["tool_call_max_tokens"] = 1500;
+    const OpenAIChatRequest request = parse(body);
+    failures += check(request.generation.tool_call_max_tokens == std::optional<std::uint32_t>(1500),
+                      "tool_call_max_tokens parsed");
+    const ninfer::RequestOptions translated = options(request.generation);
+    failures += check(translated.output.tool_call_limit &&
+                          translated.output.tool_call_limit->inside == 1500 &&
+                          translated.output.tool_call_limit->outside == 150 &&
+                          translated.execution.requested_output_tokens == 1650,
+                      "a tool call limit of its own adds to the output budget");
+
+    const OpenAIChatRequest without = parse(base_request());
+    const ninfer::RequestOptions plain = options(without.generation);
+    failures += check(!without.generation.tool_call_max_tokens && !plain.output.tool_call_limit &&
+                          plain.execution.requested_output_tokens == limits().default_max_tokens,
+                      "without tool_call_max_tokens one limit holds for everything");
+
+    Json zero                    = base_request();
+    zero["max_tokens"]           = 0;
+    zero["tool_call_max_tokens"] = 1500;
+    const ninfer::RequestOptions nothing = options(parse(zero).generation);
+    failures += check(!nothing.output.tool_call_limit &&
+                          nothing.execution.requested_output_tokens == 0,
+                      "max_tokens 0 still allows no output with a tool call limit");
+
+    for (const Json& bad : {Json(0), Json(-3), Json("many")}) {
+        Json malformed                    = base_request();
+        malformed["tool_call_max_tokens"] = bad;
+        failures += check(api_error([&] { (void)parse(malformed); }).param == "tool_call_max_tokens",
+                          "tool_call_max_tokens " + bad.dump() + " rejected");
+    }
+    return failures;
+}
+
 } // namespace
 
 int main() {
     int failures = 0;
     failures += test_request_envelope_and_sampling();
+    failures += test_tool_call_limit();
     failures += test_standard_field_policy();
     failures += test_prompt_cache_boundaries();
     failures += test_constrained_decoding_extensions();

@@ -85,10 +85,13 @@ std::string drain_held(std::string& pending, std::size_t hold, bool final) {
 OutputSession::OutputSession(std::shared_ptr<const Tokenizer> tokenizer, Setup setup)
     : tokenizer_(std::move(tokenizer)), stop_ids_(std::move(setup.stop_ids)),
       stop_strings_(std::move(setup.stop_strings)),
-      allowed_names_(std::move(setup.allowed_names)), publish_stop_(setup.publish_stop),
-      thinking_(setup.thinking) {
+      allowed_names_(std::move(setup.allowed_names)), tool_call_limit_(setup.tool_call_limit),
+      publish_stop_(setup.publish_stop), thinking_(setup.thinking) {
     for (const StopString& stop : stop_strings_) {
         if (stop.text.empty()) { throw std::invalid_argument("gemma4 stop strings must be non-empty"); }
+    }
+    if (tool_call_limit_ && (tool_call_limit_->inside == 0 || tool_call_limit_->outside == 0)) {
+        throw std::invalid_argument("gemma4 tool call limits must be positive");
     }
     state_.mode = setup.starts_in_reasoning ? Mode::Reasoning : Mode::Content;
     if (setup.forced_call) {
@@ -120,6 +123,7 @@ runtime::OutputDecision OutputSession::preview_model(std::span<const TokenId> to
     for (const TokenId token : tokens) {
         if (staged_tokens_.size() == total_budget_remaining) { break; }
         staged_tokens_.push_back(token);
+        const bool in_call = staged_.mode == Mode::ToolCall || token == kToolCallOpen;
         consume(staged_, token);
         if (is_stop(token)) {
             decision.finish_reason = FinishReason::StopToken;
@@ -128,6 +132,14 @@ runtime::OutputDecision OutputSession::preview_model(std::span<const TokenId> to
         if (match_stop_string(staged_)) {
             decision.finish_reason = FinishReason::StopString;
             break;
+        }
+        if (tool_call_limit_) {
+            ++(in_call ? staged_.call_tokens : staged_.other_tokens);
+            if (staged_.call_tokens == tool_call_limit_->inside ||
+                staged_.other_tokens == tool_call_limit_->outside) {
+                decision.finish_reason = FinishReason::OutputLimit;
+                break;
+            }
         }
     }
     if (!decision.finished() && staged_tokens_.size() == total_budget_remaining) {

@@ -3,6 +3,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -312,6 +313,17 @@ ninfer::RequestOptions to_request_options(const GenerationRequest& request,
     options.constraint                        = request.constraint;
     options.tool_choice                       = request.tool_choice;
     options.execution.requested_output_tokens = static_cast<std::uint32_t>(request.max_tokens);
+    // With no output allowed at all, the request ends at once as it would without the limit.
+    if (request.tool_call_max_tokens && request.max_tokens > 0) {
+        options.output.tool_call_limit = ninfer::ToolCallTokenLimit{
+            .inside  = *request.tool_call_max_tokens,
+            .outside = static_cast<std::uint32_t>(request.max_tokens)};
+        options.execution.requested_output_tokens =
+            static_cast<std::uint32_t>(std::min<std::uint64_t>(
+                std::uint64_t{options.output.tool_call_limit->inside} +
+                    options.output.tool_call_limit->outside,
+                std::numeric_limits<std::uint32_t>::max()));
+    }
     options.execution.allow_prefix_reuse      = allow_prefix_reuse;
     options.execution.capture                 = request.capture;
     options.execution.steering_strength       = request.steering_strength;

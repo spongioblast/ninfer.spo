@@ -42,7 +42,8 @@ private:
 // `<channel|>` is reasoning, `<|tool_call>` ... `<tool_call|>` is one structured tool call, and
 // other special tokens are hidden. Text is published only at complete UTF-8 boundaries. Stop
 // strings match the decoded channel text; a suffix that may still begin one is held back. A
-// forced tool choice starts inside the call the prompt opened.
+// forced tool choice starts inside the call the prompt opened. With a tool call limit, the
+// tokens inside calls and the others each end the output for length at their own limit.
 class OutputSession {
 public:
     OutputSession() noexcept = default;
@@ -102,6 +103,9 @@ private:
         std::vector<GeneratedToolCall> tool_calls;
         ToolCallParseDiagnostics diagnostics;
         std::uint32_t reasoning_tokens = 0;
+        // Counted only with a tool call limit.
+        std::uint32_t call_tokens  = 0;
+        std::uint32_t other_tokens = 0;
         std::optional<std::size_t> matched_stop;
     };
 
@@ -114,6 +118,7 @@ private:
         // "call:" or "call:<name>" when the prompt ends inside a forced tool call.
         std::optional<std::string> forced_call;
         std::optional<std::vector<std::string>> allowed_names;
+        std::optional<ToolCallTokenLimit> tool_call_limit;
     };
 
     OutputSession(std::shared_ptr<const Tokenizer> tokenizer, Setup setup);
@@ -131,6 +136,7 @@ private:
     std::vector<TokenId> stop_ids_;
     std::vector<StopString> stop_strings_;
     std::optional<std::vector<std::string>> allowed_names_;
+    std::optional<ToolCallTokenLimit> tool_call_limit_;
     bool publish_stop_ = false;
     ThinkingBudgetStats thinking_;
     State state_;

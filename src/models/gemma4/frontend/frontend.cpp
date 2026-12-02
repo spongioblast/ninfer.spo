@@ -683,7 +683,7 @@ ModelSamplingDefaults Frontend::sampling_defaults() const noexcept {
 
 OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
                                             const StopPolicy& caller_stop,
-                                            const OutputOptions&,
+                                            const OutputOptions& output,
                                             const ThinkingControlOptions& thinking,
                                             const std::optional<OutputConstraint>& constraint,
                                             const ToolChoice& tool_choice) const {
@@ -707,6 +707,7 @@ OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
     setup.starts_in_reasoning        = prompt.summary().starts_in_reasoning;
     setup.forced_call                = prompt.forced_call_;
     setup.allowed_names              = tool_choice.allowed_names;
+    setup.tool_call_limit            = output.tool_call_limit;
     return OutputSession(impl_->tokenizer, std::move(setup));
 }
 

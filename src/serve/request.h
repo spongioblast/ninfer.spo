@@ -177,6 +177,9 @@ struct GenerationRequest {
     std::vector<std::string> stop_strings;
     bool stop_strings_apply_to_reasoning = false;
     int max_tokens                       = 0; // resolved budget; zero means immediate output limit
+    // Extension: a limit of their own for the tokens of tool calls, which then do not count
+    // against max_tokens. Unset => one limit for everything.
+    std::optional<std::uint32_t> tool_call_max_tokens;
     std::optional<bool> enable_thinking;      // unset => use the server default
     std::optional<std::uint32_t> thinking_budget;
     std::optional<RequestedReasoningEffort> reasoning_effort;

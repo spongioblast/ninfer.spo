@@ -901,6 +901,9 @@ OutputSession Frontend::make_output_session(const PreparedPrompt& prompt,
                                             const std::optional<OutputConstraint>& constraint,
                                             const ToolChoice& tool_choice) const {
     if (prompt.data_ == nullptr) { throw std::invalid_argument("prepared prompt is empty"); }
+    if (output.tool_call_limit) {
+        throw std::invalid_argument("tool_call_max_tokens is not supported by this model");
+    }
     StopPolicy policy = merge_stop_policy(*impl_->tokenizer, caller_stop);
     if (output.raw) { policy.publish_stop_token = true; }
     auto tool_contract = fi::select_tool_call_contract(prompt.data_->tool_call_output, tool_choice);

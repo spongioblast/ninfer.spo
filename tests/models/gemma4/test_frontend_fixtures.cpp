@@ -210,6 +210,80 @@ int output_checks(const ninfer::models::gemma4::Frontend& frontend) {
              "a stop string split across tokens cuts the content (step " +
                  std::to_string(step) + ", got \"" + run.content + "\")");
     }
+    // A tool call limit of its own: the tokens of a call and the others end at their own limit.
+    const auto limited = [](std::uint32_t inside, std::uint32_t outside) {
+        ninfer::OutputOptions output;
+        output.tool_call_limit = ninfer::ToolCallTokenLimit{.inside = inside, .outside = outside};
+        return output;
+    };
+    const auto long_call = [&] {
+        auto tokens = with(ids("Ok."), {kOpen});
+        for (const auto id :
+             ids("call:get_weather{city:<|\"|>Llanfairpwllgwyngyllgogerychwyrndrobwllllantysilio"
+                 "gogogoch, Wales, United Kingdom, Europe<|\"|>}")) {
+            tokens.push_back(id);
+        }
+        return with(tokens, {kClose, kTurnEnd});
+    };
+    const std::vector<ninfer::TokenId> call_tokens = long_call();
+    const std::size_t content_tokens               = ids("Ok.").size();
+    const std::size_t inside_tokens                = call_tokens.size() - content_tokens - 1;
+    for (const std::size_t step : {std::size_t{1}, std::size_t{8}}) {
+        const std::string at = " (step " + std::to_string(step) + ")";
+        {
+            auto prompt  = frontend.prepare(tools_input(), {});
+            auto session = frontend.make_output_session(prompt, {}, limited(200, 6), {},
+                                                        std::nullopt, {});
+            const auto words = with(ids("One two three four five six seven eight nine ten."),
+                                    {kTurnEnd});
+            const Run run = feed(session, words, step);
+            fail(words.size() > 8 && run.finish == ninfer::FinishReason::OutputLimit &&
+                     run.accepted == 6,
+                 "a reply ends at the limit of the tokens outside calls" + at);
+        }
+        {
+            auto prompt  = frontend.prepare(tools_input(), {});
+            auto session = frontend.make_output_session(
+                prompt, {}, limited(200, static_cast<std::uint32_t>(content_tokens + 1)), {},
+                std::nullopt, {});
+            const Run run    = feed(session, call_tokens, step);
+            const auto calls = session.take_tool_calls();
+            fail(inside_tokens > 20 && run.finish == ninfer::FinishReason::StopToken &&
+                     run.accepted == call_tokens.size() && calls.size() == 1 &&
+                     calls[0].name == "get_weather" && run.content == "Ok.",
+                 "a call longer than the reply's limit is written whole" + at);
+        }
+        {
+            auto prompt  = frontend.prepare(tools_input(), {});
+            auto session = frontend.make_output_session(prompt, {}, limited(10, 100), {},
+                                                        std::nullopt, {});
+            const Run run = feed(session, call_tokens, step);
+            fail(run.finish == ninfer::FinishReason::OutputLimit &&
+                     run.accepted == content_tokens + 10 && session.take_tool_calls().empty() &&
+                     run.content.find("<|tool_call>call:get_weather") != std::string::npos,
+                 "a call past its own limit ends for length and is passed on as text" + at);
+        }
+        {
+            auto prompt = frontend.prepare(tools_input(), {});
+            ninfer::ToolChoice choice;
+            choice.mode          = ninfer::ToolChoiceMode::Required;
+            choice.allowed_names = std::vector<std::string>{"get_weather"};
+            Frontend::apply_tool_choice(prompt, choice);
+            auto session  = frontend.make_output_session(prompt, {}, limited(5, 100), {},
+                                                         std::nullopt, choice);
+            const Run run = feed(session, ids("{city:<|\"|>Bern, Switzerland<|\"|>}"), step);
+            fail(run.finish == ninfer::FinishReason::OutputLimit && run.accepted == 5,
+                 "a forced call counts against the call's limit from its first token" + at);
+        }
+    }
+    {
+        bool threw = false;
+        try {
+            auto prompt = frontend.prepare(tools_input(), {});
+            (void)frontend.make_output_session(prompt, {}, limited(0, 10), {}, std::nullopt, {});
+        } catch (const std::invalid_argument&) { threw = true; }
+        fail(threw, "a tool call limit of zero is refused");
+    }
     std::cout << "output session: " << (failures ? "FAIL" : "ok") << '\n';
     return failures;
 }

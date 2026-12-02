@@ -100,7 +100,16 @@ struct ExecutionOptions {
     ThinkingControlOptions thinking;
 };
 
+// Separate output limits for the tokens of tool calls and for all other tokens. With it,
+// ExecutionOptions::requested_output_tokens is the sum of the two.
+struct ToolCallTokenLimit {
+    std::uint32_t inside  = 0; // from `<|tool_call>` to `<tool_call|>`, both included
+    std::uint32_t outside = 0;
+};
+
 struct OutputOptions {
+    // Only Gemma 4 supports it; the other frontends refuse a request that has it.
+    std::optional<ToolCallTokenLimit> tool_call_limit;
     bool raw                     = false;
     bool preserve_special_tokens = false;
     // Presentation constraint supplied by the protocol adapter. It bounds only Qwen's emitted

@@ -261,6 +261,9 @@ Json request_json(const RequestLogContext& context) {
                 {"requested_output_tokens", context.requested_output_tokens},
                 {"requested_output_tokens_source",
                  context.requested_output_tokens_client_set ? "client" : "server_default"},
+                {"tool_call_max_tokens", context.tool_call_max_tokens
+                                             ? Json(*context.tool_call_max_tokens)
+                                             : Json(nullptr)},
                 {"tool_count", context.tool_count},
                 {"tool_choice", tool_choice_name(context.tool_choice)},
                 {"has_tool_history", context.has_tool_history},
