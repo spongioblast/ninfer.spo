@@ -31,6 +31,9 @@ public:
     [[nodiscard]] const std::vector<std::int32_t>& image_scatter() const noexcept {
         return image_scatter_;
     }
+    [[nodiscard]] const std::vector<std::uint32_t>& cache_frontiers() const noexcept {
+        return cache_frontiers_;
+    }
 
 private:
     PreparedPrompt(std::vector<TokenId> tokens, PromptSummary summary, PromptPreparationStats stats,

@@ -29,6 +29,11 @@ struct PromptPreparationStats {
     double media_preprocess_seconds      = 0.0;
     double media_preprocess_work_seconds = 0.0;
     double tokenize_seconds              = 0.0;
+    // Chat template rendering, and the prefixes rendered again for cache markers.
+    double render_seconds                = 0.0;
+    double frontier_seconds              = 0.0;
+    // The previous request's rendering was extended instead of rendering every message.
+    bool render_reused                   = false;
     std::size_t media_items              = 0;
     std::size_t media_bytes              = 0;
     std::uint64_t raw_patches            = 0;
