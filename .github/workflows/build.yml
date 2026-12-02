@@ -10,7 +10,9 @@ permissions:
 
 jobs:
   windows-release:
-    runs-on: windows-latest
+    # windows-latest moved to VS 2026 (MSVC 14.52), where CUDA 13.3's cudafe++ crashes.
+    # The VS 2022 image matches the local build (MSVC 14.44).
+    runs-on: windows-2022
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
