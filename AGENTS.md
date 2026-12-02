@@ -43,6 +43,10 @@ An op change needs an oracle test, not a kernel-to-kernel comparison. A change t
 
 Record the work in the inventory before editing a wide surface, and close the row when the check passes. One concern per commit.
 
+## Releases
+
+Changes go under `## Unreleased` at the top of `CHANGELOG.md`. To release, rename that heading to `## X.Y.Z`, commit, push `main`, then push the tag `vX.Y.Z`. The tag starts `.github/workflows/build.yml`, which builds on Windows and publishes release `vX.Y.Z` with that section as its text; it fails when the section is missing. A push to `main` only compiles.
+
 ## Where to read
 
 `docs/architecture.md` is the engine and the program layer. `docs/code-map.md` is the directory map. `docs/adding-a-model.md` is the checklist for a new family. `docs/building.md`, `docs/configuration.md`, `docs/gates.md`, and `docs/pi.md` are the operator guides. Format and op references stay under `docs/maintainer/`.

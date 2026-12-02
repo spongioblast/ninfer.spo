@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0
+
+The first numbered release. It covers everything since `base`, including the builds published as `windows-b86f6b6`, `windows-b1deb78`, and `windows-a0c8f64`.
+
 - Flash-Next MTP `auto` windows each round by the draft head's confidence: a request verifies the drafts whose joint acceptance chance stays at or above `--draft-confidence` (default 0.25, 0 turns it off), and drafting stops on the GPU once no request in the batch stays confident (a CUDA graph IF node). Batched rounds replay a graph per batch size; `NINFER_MTP_BATCH_GRAPHS=0` keeps them eager. The full LM head now writes each draft's probability too (`ops::top_probability`). MTP takes `--draft-tokens` 1..15.
 - `--draft-window N` (7..15, default 7) is the widest window a lone Flash-Next request verifies; batched rounds stay at 7. Window 15 against 7, ABBA on the agent corpus: 425.4 to 452.5 tok/s (+6.35%), rewrites and edits +11 to 13%; greedy thinking-on through Responses lost 4.7%. `/metrics` publishes the window as `ninfer_spec_decode_draft_window`.
 - `--stream-tool-calls` streams Flash-Next Chat Completions tool calls: the name once `<function=NAME>` is complete, then argument JSON fragments. The first delta of a tool turn went from 252 to 74 ms, and greedy arguments match the held route on 80 of 80 calls. A call cut off by `max_tokens` ends with `finish_reason: length`. A streamed call that the terminal parse rejects or reads differently gets one trailing comma, so a client fails to parse it instead of running it. Scanner faults no longer throw on the engine thread, where they failed every request.
@@ -9,6 +13,9 @@
 - `--rewrite-tail N` splits a Flash-Next prefill only at the last N rewrite frontiers. A cold 124k Pi history prefills in 12.5 s instead of 16.0 s at N = 12 (250k: 25.4 instead of 33.0 s). The replies are not byte-identical to tail 0.
 - `NINFER_DRAFT_TRACE=<path>` appends one JSON line per verified MTP round, for Flash-Next and Gemma 4 (Gemma lines carry each draft's probability).
 - Parking a Flash-Next lane keeps its draft probabilities.
+- Gemma 4 supports `POST /v1/keep_awake`: while it is in force, a worker idle for `every_ms` reads the model weights for `burst_ms` (`ops::read_through`, 64 MiB pieces) so the GPU clocks stay up, and a new request stops a burst within one piece. A model without it answers 501.
+- Gemma 4 Chat Completions accepts `tool_call_max_tokens`: tokens from `<|tool_call>` to `<tool_call|>` count against it and the rest against `max_tokens`, and either ends the output with `length`. Without it there is one limit as before. The Qwen frontends reject the field.
+- Gemma 4 extends its last chat rendering instead of rendering every message again. Rendering grew with the square of the message count (72–106 ms of a 77–112 ms prepare at 81–89 messages). Only for the checked template, with thinking off and no template parameters, pictures, or appended thinking. Tokens are unchanged: the fixtures test compares 579 requests against a frontend that never reuses. The request log gains `render`, `frontier`, and `render_reused`.
 - An image whose leading bytes look like MPEG-TS packets is opened with its own demuxer (JPEG, PNG, WebP, GIF signatures) instead of FFmpeg's content probe, which picked MPEG-TS and failed with "End of file".
 
 - An engine failure prints the step that threw and every live lane before the state is cleared. A tensor view, reshape, or slice that fails names its caller and both shapes.

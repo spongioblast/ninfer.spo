@@ -3,6 +3,7 @@ name: build
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -83,13 +84,27 @@ jobs:
           cmake --build build || exit /b 1
           for %%D in (avcodec avformat avutil swscale swresample) do xcopy /y /q "ffmpeg\bin\%%D-*.dll" "build\apps\" >nul || exit /b 1
 
+      # Pushes to main only compile. A vX.Y.Z tag publishes, with CHANGELOG.md's "## X.Y.Z" section as the text.
       - name: Publish
+        if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $sha = $env:GITHUB_SHA.Substring(0, 7)
-          $tag = "windows-$sha"
+          $tag = $env:GITHUB_REF_NAME
+          $version = $tag.Substring(1)
+          $section = @()
+          $inside = $false
+          foreach ($line in Get-Content CHANGELOG.md -Encoding utf8) {
+            if ($line -match '^## ') {
+              if ($inside) { break }
+              $inside = $line -eq "## $version"
+              continue
+            }
+            if ($inside) { $section += $line }
+          }
+          $body = ($section -join "`n").Trim()
+          if (-not $body) { throw "CHANGELOG.md has no '## $version' section" }
           $dlls = Get-ChildItem build/apps -File | Where-Object {
             $_.Name -match '^(avcodec|avformat|avutil|swscale|swresample)-.+\.dll$'
           }
@@ -99,9 +114,7 @@ jobs:
             "build/apps/ninfer-spo-serve.exe",
             "build/apps/ninfer-spo-perplexity.exe"
           ) + @($dlls.FullName)
-          $notes = @"
-          Windows release build of ``$env:GITHUB_SHA`` (``sm_120a``).
-
-          ``ninfer-spo.exe``, ``ninfer-spo-serve.exe``, and ``ninfer-spo-perplexity.exe``. The FFmpeg DLLs sit next to them. The runner has no GPU, so this is a compile only.
-          "@
-          gh release create $tag --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Windows $sha" --notes $notes @files
+          $build = "Windows build of ``$env:GITHUB_SHA`` (``sm_120a``): ``ninfer-spo.exe``, ``ninfer-spo-serve.exe``, and ``ninfer-spo-perplexity.exe``, with the FFmpeg DLLs next to them. The runner has no GPU, so the build is compiled, not tested."
+          $notes = Join-Path $env:RUNNER_TEMP "notes.md"
+          Set-Content -Path $notes -Value "$body`n`n---`n`n$build" -Encoding utf8
+          gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --title "ninfer.spo $version" --notes-file $notes @files
