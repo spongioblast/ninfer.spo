@@ -132,6 +132,11 @@ public:
 
     [[nodiscard]] bool is_available() const { return engine_->is_available(); }
 
+    bool keep_awake(const ninfer::KeepAwake& request) { return engine_->keep_awake(request); }
+    [[nodiscard]] ninfer::KeepAwakeState keep_awake_state() const {
+        return engine_->keep_awake_state();
+    }
+
     [[nodiscard]] ninfer::MediaCacheSummary media_cache_summary() const {
         return engine_->media_cache_summary();
     }

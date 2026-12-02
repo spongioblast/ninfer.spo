@@ -1,4 +1,5 @@
 #include "serve/generation_service.h"
+#include "serve/keep_awake.h"
 #include "serve/openai_chat.h"
 #include "serve/openai_common.h"
 #include "serve/translate.h"
@@ -1061,12 +1062,40 @@ int test_tool_call_limit() {
     return failures;
 }
 
+int test_keep_awake_request() {
+    using std::chrono::milliseconds;
+    int failures = 0;
+    const ninfer::KeepAwake given =
+        parse_keep_awake(RequestJson::parse(R"({"for_ms":15000,"every_ms":250,"burst_ms":80})"));
+    failures += check(given.duration == milliseconds(15000) && given.every == milliseconds(250) &&
+                          given.burst == milliseconds(80),
+                      "keep_awake parsed");
+    const ninfer::KeepAwake plain = parse_keep_awake(RequestJson::parse(R"({"for_ms":0})"));
+    failures += check(plain.duration == milliseconds(0) && plain.every == milliseconds(500) &&
+                          plain.burst == milliseconds(30),
+                      "keep_awake defaults, and 0 ends it");
+    for (const char* bad : {R"({})", R"([])", R"({"for_ms":-1})", R"({"for_ms":600001})",
+                            R"({"for_ms":1000,"every_ms":5})", R"({"for_ms":1000,"burst_ms":0})",
+                            R"({"for_ms":"long"})"}) {
+        failures += check(api_error([&] { (void)parse_keep_awake(RequestJson::parse(bad)); })
+                                  .status == 400,
+                          std::string("keep_awake ") + bad + " rejected");
+    }
+    const nlohmann::json state =
+        keep_awake_json({.supported = true, .remaining = milliseconds(12), .bursts = 3});
+    failures += check(
+        state == nlohmann::json{{"supported", true}, {"remaining_ms", 12}, {"bursts", 3}},
+        "keep_awake state as JSON");
+    return failures;
+}
+
 } // namespace
 
 int main() {
     int failures = 0;
     failures += test_request_envelope_and_sampling();
     failures += test_tool_call_limit();
+    failures += test_keep_awake_request();
     failures += test_standard_field_policy();
     failures += test_prompt_cache_boundaries();
     failures += test_constrained_decoding_extensions();

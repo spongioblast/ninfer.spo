@@ -208,4 +208,19 @@ struct EngineOptions {
     StartupObserver startup_observer;
 };
 
+// The device kept at work while no request runs: until `duration` has passed, whenever the
+// engine has had nothing to do for `every`, it reads the model's weights for up to `burst`.
+// A request goes first and waits at most for one piece of a burst.
+struct KeepAwake {
+    std::chrono::milliseconds duration{0};
+    std::chrono::milliseconds every{500};
+    std::chrono::milliseconds burst{30};
+};
+
+struct KeepAwakeState {
+    bool supported = false;              // the model can do it
+    std::chrono::milliseconds remaining{0};
+    std::uint64_t bursts = 0;            // since the engine started
+};
+
 } // namespace ninfer

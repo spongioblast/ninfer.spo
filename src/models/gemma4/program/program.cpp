@@ -1,5 +1,6 @@
 #include "models/gemma4/program/program.h"
 
+#include "artifact/materializer.h"
 #include "core/arena.h"
 #include "core/decode_graph.h"
 #include "models/gemma4/execution/draft_forward.h"
@@ -12,6 +13,7 @@
 #include "models/gemma4/program/top_tokens.h"
 #include "ninfer/ops/argmax.h"
 #include "ninfer/ops/linear.h"
+#include "ninfer/ops/read_through.h"
 #include "ninfer/ops/rmsnorm.h"
 #include "ninfer/ops/sampling.h"
 #include "ninfer/ops/scatter.h"
@@ -149,6 +151,9 @@ struct Program::Impl {
     TokenId pending_token = 0;
     std::vector<TokenId> pending_tokens;
     std::vector<std::int32_t> pending_counts;
+    // keep_awake_burst: where the next read of the weights begins, and what it folds into.
+    std::size_t awake_cursor = 0;
+    DeviceBuffer awake_sink;
     DeviceBuffer vision_embed;
     bool vision_ready     = false;
     int vision_columns    = 0;
@@ -749,6 +754,33 @@ std::size_t Program::fixed_bytes(const LoadedText& model, std::uint32_t prefill_
     return Impl::workspace_bytes(model, chunk) + rings +
            static_cast<std::size_t>(model.hidden) * chunk * 2U +
            static_cast<std::size_t>(model.vocab) * 4U;
+}
+
+bool Program::keep_awake_burst(std::chrono::microseconds budget,
+                               const std::function<bool()>& stop) {
+    Impl& s = *impl_;
+    const artifact::MaterializedArtifact* weights = s.model->artifact.get();
+    const auto* base = weights ? static_cast<const std::byte*>(weights->device_base()) : nullptr;
+    const std::size_t total = weights ? weights->device_used() & ~std::size_t{15} : 0;
+    if (base == nullptr || total == 0 || (reinterpret_cast<std::uintptr_t>(base) & 15u) != 0) {
+        return false;
+    }
+    if (s.awake_sink.p == nullptr) {
+        s.awake_sink = DeviceBuffer(sizeof(std::uint32_t));
+        s.awake_sink.fill(0);
+    }
+    // A piece takes about 40 us at this card's bandwidth, so a request waits at most that long.
+    constexpr std::size_t kPiece = std::size_t{64} << 20;
+    const auto started           = std::chrono::steady_clock::now();
+    while (!stop() && std::chrono::steady_clock::now() - started < budget) {
+        if (s.awake_cursor >= total) { s.awake_cursor = 0; }
+        const std::size_t bytes = std::min(kPiece, total - s.awake_cursor);
+        ops::read_through(base + s.awake_cursor, bytes, static_cast<std::uint32_t*>(s.awake_sink.p),
+                          s.stream);
+        check(cudaStreamSynchronize(s.stream), "keep awake sync");
+        s.awake_cursor += bytes;
+    }
+    return true;
 }
 
 RequestBasePlan Program::plan_request(PreparedPrompt&& prompt,

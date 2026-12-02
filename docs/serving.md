@@ -52,10 +52,19 @@ The non-expert part needs about 12 GiB of VRAM with a 32k bf16 KV cache, one lan
 | `GET /v1/responses/{id}/input_items` | list that Response's normalized input Items |
 | `POST /v1/messages` | Anthropic-style message generation |
 | `POST /v1/messages/count_tokens` | checkpoint-native expanded input-token count |
+| `POST /v1/keep_awake` | keep the card at work between requests (Gemma 4 only) |
 
 `GET /health` returns HTTP 200 with `{"status":"ok"}` while the Engine can accept work. After an
 Engine-wide failure it returns HTTP 503 with `{"status":"unavailable"}`. Temporary queue
 saturation does not make the Engine unavailable. The endpoint remains unauthenticated.
+
+`POST /v1/keep_awake` takes `{"for_ms": 0..600000, "every_ms": 10..60000 (500), "burst_ms":
+1..1000 (30)}`. Until `for_ms` has passed, whenever the Engine has done nothing for `every_ms` it
+reads the model's weights for `burst_ms`, so the GPU's clocks stay up for the next request. A
+request that arrives stops a burst within one 64 MiB read. A new call replaces the previous one;
+`for_ms: 0` ends it. The answer is `{"supported":true,"remaining_ms":..,"bursts":..}`; a model
+that cannot answers 501 `unsupported`. Bursts under about 100 ms left an RTX PRO 6000 at P3;
+100 ms every 300 ms held P1 at about 105 W.
 
 Every OpenAI-compatible response carries a unique `x-request-id` header, including streaming and
 error responses. Anthropic endpoints use their separate `request-id` contract.
@@ -93,6 +102,10 @@ The endpoint supports:
   `video_url` extension using HTTP(S) or data URIs; image detail is omitted or `auto`;
 - nonnegative `max_completion_tokens` and the legacy `max_tokens` spelling; zero performs prompt
   processing without generation;
+- the `tool_call_max_tokens` extension (Gemma 4 only, at least 1): tokens inside tool calls count
+  against it and all others against `max_tokens`; either limit ends the output with
+  `finish_reason:"length"`. Absent, there is one limit, as without the extension; other models
+  refuse the field;
 - `temperature`, `top_p`, presence/frequency penalties, and signed integer `seed`;
 - the compatible `top_k` (`0..20`) and `min_p` (`0..1`) sampler extensions;
 - up to four non-empty stop strings, applied to both reasoning and answer output;

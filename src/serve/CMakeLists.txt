@@ -1,5 +1,6 @@
 add_library(ninfer_serve STATIC
   http_transport.cpp
+  keep_awake.cpp
   request_validation.cpp
   openai_chat_request.cpp
   openai_chat_response.cpp

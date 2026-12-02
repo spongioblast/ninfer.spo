@@ -548,6 +548,32 @@ bool Engine::is_available() const {
         impl_->core);
 }
 
+bool Engine::keep_awake(const KeepAwake& request) {
+    if (impl_ == nullptr) { throw std::logic_error("Engine is moved from"); }
+    return std::visit(
+        [&](auto& core) {
+            if constexpr (requires { core->keep_awake(request); }) {
+                return core != nullptr && core->keep_awake(request);
+            } else {
+                return false;
+            }
+        },
+        impl_->core);
+}
+
+KeepAwakeState Engine::keep_awake_state() const {
+    if (impl_ == nullptr) { throw std::logic_error("Engine is moved from"); }
+    return std::visit(
+        [](const auto& core) {
+            if constexpr (requires { core->keep_awake_state(); }) {
+                return core != nullptr ? core->keep_awake_state() : KeepAwakeState{};
+            } else {
+                return KeepAwakeState{};
+            }
+        },
+        impl_->core);
+}
+
 void Engine::reset_memory_peaks() noexcept {
     if (impl_ == nullptr) { return; }
     std::visit(

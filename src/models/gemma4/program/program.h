@@ -6,8 +6,10 @@
 
 #include <cuda_runtime.h>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 namespace ninfer {
@@ -44,6 +46,11 @@ public:
                                                  std::uint32_t device_slots = 0);
 
 #include "program/program_methods.inc"
+
+    // Reads the model's weights on the device, a piece at a time, for up to `budget` or until
+    // `stop()` is true, going on where the last call ended. Writes nothing a request reads; it
+    // keeps the device's clocks up while the engine has no request. False without weights to read.
+    bool keep_awake_burst(std::chrono::microseconds budget, const std::function<bool()>& stop);
 
 private:
     struct Impl;

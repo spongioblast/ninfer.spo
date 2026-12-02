@@ -2,6 +2,7 @@
 
 #include "serve/anthropic_messages.h"
 #include "serve/http_transport.h"
+#include "serve/keep_awake.h"
 #include "serve/openai_common.h"
 #include "serve/request_log.h"
 
@@ -438,6 +439,25 @@ void HttpServer::register_routes() {
         res.status           = available ? 200 : 503;
         res.set_content(nlohmann::json{{"status", available ? "ok" : "unavailable"}}.dump(),
                         "application/json");
+    });
+    server_.Post("/v1/keep_awake", [this](const httplib::Request& req, httplib::Response& res) {
+        try {
+            const ninfer::KeepAwake request = parse_keep_awake(parse_json_body(req));
+            if (!service_->keep_awake(request)) {
+                ApiError error;
+                error.status  = 501;
+                error.type    = "invalid_request_error";
+                error.code    = "unsupported";
+                error.message = "this model cannot be kept awake";
+                write_openai_error(res, error);
+                return;
+            }
+        } catch (const ApiException& exception) {
+            write_openai_error(res, exception.error());
+            return;
+        }
+        res.set_header("Cache-Control", "no-store");
+        res.set_content(keep_awake_json(service_->keep_awake_state()).dump(), "application/json");
     });
     server_.Get("/v1/models", [this](const httplib::Request& req, httplib::Response& res) {
         handle_models(req, res);

@@ -66,6 +66,12 @@ public:
 
     [[nodiscard]] const MaterializationStats& stats() const noexcept { return stats_; }
 
+    // The device memory that holds every device object, for reading.
+    [[nodiscard]] const void* device_base() const noexcept {
+        return arena_ ? arena_->base() : nullptr;
+    }
+    [[nodiscard]] std::size_t device_used() const noexcept { return arena_ ? arena_->used() : 0; }
+
 private:
     friend MaterializedArtifact materialize(const Reader&, MaterializationPlan&&, DeviceContext&,
                                             const StartupObserver*);

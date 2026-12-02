@@ -110,11 +110,28 @@ void EngineCore<Instance>::worker_loop() noexcept
 {
     for (;;) {
         std::uint64_t cycle_epoch = 0;
+        std::chrono::milliseconds burst{0};
         {
             std::unique_lock lock(queue_mutex_);
             if (!stopping_ && pending_.empty() && resident_empty() && paused_.empty() &&
                 !instance_.program->has_context_transaction()) {
-                queue_cv_.wait(lock, [&] { return stopping_ || !pending_.empty(); });
+                for (;;) {
+                    const auto seen   = awake_epoch_;
+                    const auto woken  = [&] {
+                        return stopping_ || !pending_.empty() || awake_epoch_ != seen;
+                    };
+                    const auto now = Clock::now();
+                    if (now >= awake_until_) {
+                        queue_cv_.wait(lock, woken);
+                    } else if (now >= last_work_ + awake_every_) {
+                        burst = awake_burst_;
+                        break;
+                    } else {
+                        queue_cv_.wait_until(lock, std::min(last_work_ + awake_every_, awake_until_),
+                                             woken);
+                    }
+                    if (stopping_ || !pending_.empty()) { break; }
+                }
             }
             cycle_epoch = work_epoch_;
             if (stopping_) {
@@ -123,6 +140,30 @@ void EngineCore<Instance>::worker_loop() noexcept
                 fail_all_locked(std::make_exception_ptr(RequestError(
                     RequestErrorKind::Unavailable, "inference engine is shutting down")));
                 return;
+            }
+        }
+        if constexpr (kCanKeepAwake) {
+            if (burst.count() > 0) {
+                std::scoped_lock execution_lock(execution_mutex_);
+                bool ran = false;
+                try {
+                    ran = instance_.program->keep_awake_burst(burst, [&] {
+                        return work_epoch_.load(std::memory_order_acquire) != cycle_epoch;
+                    });
+                } catch (...) {
+                    auto error = std::current_exception();
+                    report_engine_failure("keep awake", std::nullopt, error);
+                    fail_all_locked(error);
+                    return;
+                }
+                if (ran) {
+                    awake_bursts_.fetch_add(1, std::memory_order_relaxed);
+                } else {
+                    std::lock_guard lock(queue_mutex_);
+                    awake_until_ = {};
+                }
+                last_work_ = Clock::now();
+                continue;
             }
         }
         std::unique_lock execution_lock(execution_mutex_);
@@ -312,6 +353,7 @@ void EngineCore<Instance>::worker_loop() noexcept
         }
         const bool transaction_in_flight = instance_.program->has_context_transaction();
         execution_lock.unlock();
+        if (executed) { last_work_ = Clock::now(); }
         if (!executed && transaction_in_flight) {
             // A context transfer finishes on the device. A condition wait on Windows
             // lasts a scheduler tick, so poll the transfer at a fine interval instead.

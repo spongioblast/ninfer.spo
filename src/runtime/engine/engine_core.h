@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <functional>
 #include <future>
 #include <limits>
 #include <memory>
@@ -280,6 +281,40 @@ public:
     [[nodiscard]] bool is_available() const {
         std::lock_guard lock(queue_mutex_);
         return !stopping_ && !failed_;
+    }
+
+    static constexpr bool kCanKeepAwake = requires(Instance& instance) {
+        instance.program->keep_awake_burst(std::chrono::microseconds{}, std::function<bool()>{});
+    };
+
+    // Replaces the keep-awake in force; a zero duration ends it. False if the model cannot.
+    bool keep_awake(const KeepAwake& request) {
+        if constexpr (!kCanKeepAwake) {
+            (void)request;
+            return false;
+        } else {
+            {
+                std::lock_guard lock(queue_mutex_);
+                awake_until_ = Clock::now() + request.duration;
+                awake_every_ = request.every;
+                awake_burst_ = request.burst;
+                ++awake_epoch_;
+            }
+            queue_cv_.notify_one();
+            return true;
+        }
+    }
+
+    [[nodiscard]] KeepAwakeState keep_awake_state() const {
+        KeepAwakeState state;
+        state.supported = kCanKeepAwake;
+        state.bursts    = awake_bursts_.load(std::memory_order_relaxed);
+        std::lock_guard lock(queue_mutex_);
+        const auto left = awake_until_ - Clock::now();
+        if (left > Clock::duration::zero()) {
+            state.remaining = std::chrono::ceil<std::chrono::milliseconds>(left);
+        }
+        return state;
     }
 
     void reset_memory_peaks() noexcept {
@@ -1074,7 +1109,15 @@ private:
     mutable std::mutex queue_mutex_;
     mutable std::mutex stats_mutex_;
     std::condition_variable queue_cv_;
-    std::uint64_t work_epoch_ = 0;
+    // Changed under queue_mutex_; atomic so that a keep-awake burst sees a submit at once.
+    std::atomic<std::uint64_t> work_epoch_{0};
+    // Keep-awake, under queue_mutex_. last_work_ is the worker's own.
+    Clock::time_point awake_until_{};
+    std::chrono::milliseconds awake_every_{500};
+    std::chrono::milliseconds awake_burst_{30};
+    std::uint64_t awake_epoch_ = 0;
+    Clock::time_point last_work_{};
+    std::atomic<std::uint64_t> awake_bursts_{0};
     std::deque<std::shared_ptr<Request>> pending_;
     std::size_t outstanding_              = 0;
     std::uint64_t next_request_id_        = 1;

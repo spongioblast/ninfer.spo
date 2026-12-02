@@ -112,6 +112,11 @@ public:
     [[nodiscard]] MediaCacheSummary media_cache_summary() const;
     [[nodiscard]] bool is_available() const;
 
+    // Replaces the keep-awake in force (see KeepAwake); a zero duration ends it. False when the
+    // model cannot be kept awake this way.
+    bool keep_awake(const KeepAwake& request);
+    [[nodiscard]] KeepAwakeState keep_awake_state() const;
+
     void reset_memory_peaks() noexcept;
 
 private:
