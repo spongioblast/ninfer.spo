@@ -2,11 +2,13 @@
 #include "serve/generation_service.h"
 
 #include "product/media_acquire/acquire.h"
+#include "serve/capability_warnings.h"
 #include "serve/translate.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <iostream>
 #include <iterator>
 #include <mutex>
 #include <stdexcept>
@@ -330,7 +332,11 @@ GenerationService::GenerationService(ServeOptions options, StartupObserver start
     engine_options.media_live_bytes         = options_.media_live_bytes;
     engine_options.media_preprocess_threads = options_.media_preprocess_threads;
     engine_options.startup_observer         = std::move(startup_observer);
-    engine_           = std::make_unique<ninfer::Engine>(std::move(engine_options));
+    engine_ = std::make_unique<ninfer::Engine>(std::move(engine_options));
+    for (const std::string& line :
+         unsupported_model_flag_warnings(options_, engine_->model_capabilities())) {
+        std::cerr << line << '\n';
+    }
     request_capacity_ = std::make_shared<RequestCapacity>(
         static_cast<std::size_t>(options_.max_concurrency) + options_.max_pending_requests);
 }

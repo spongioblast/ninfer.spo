@@ -1,10 +1,10 @@
 # HTTP serving
 
-`ninfer-spo-serve` loads one V3 `.ninfer` artifact and exposes OpenAI- and Anthropic-compatible HTTP endpoints over one resident engine. `scripts/build.cmd dev` writes it to `build-spo-dev/apps`. Flags and defaults are in `docs/configuration.md`.
+`ninfer-spo serve` loads one V3 `.ninfer` artifact and exposes OpenAI- and Anthropic-compatible HTTP endpoints over one resident engine. `scripts/build.cmd dev` writes it to `build-spo-dev/apps`. Flags and defaults are in `docs/configuration.md`.
 
 ## Start the server
 
-Two setups are the ones to launch. The Pi server is `scripts/serve.cmd` ([Pi](pi.md)): Qwen3.8 Flash-Next on port 8003, with the script's own context, KV, MTP, vision, and checkpoint arguments. Gemma 4 voice chat is [below](#gemma-4-for-voice-chat). `ninfer-spo-serve --help` prints the flag contract.
+Two setups are the ones to launch. The Pi server is `scripts/serve.cmd` ([Pi](pi.md)): Qwen3.8 Flash-Next on port 8003, with the script's own context, KV, MTP, vision, and checkpoint arguments. Gemma 4 voice chat is [below](#gemma-4-for-voice-chat). `ninfer-spo serve --help` prints the flag contract.
 
 See [CUDA synchronization](cli.md#cuda-synchronization) for `NINFER_CUDA_SYNC`.
 
@@ -72,10 +72,11 @@ re-arms the flag when `--keep-awake-after-ms` is non-zero, including over a `for
 flag at 0, a finished request leaves the POST running until `for_ms` elapses or another POST
 replaces it. The answer is
 `{"supported":true,"remaining_ms":..,"bursts":..}`; a model
-that cannot answers 501 `unsupported`. Bursts under about 100 ms left an RTX PRO 6000 at P3;
+that cannot answers 501 `unsupported`. Gemma 4 and Flash-Next implement these startup flags.
+Qwen3.5 prints one startup warning per passed keep-awake flag and ignores it. Bursts under about 100 ms left an RTX PRO 6000 at P3;
 100 ms every 300 ms held P1 at about 105 W.
 
-`--rewrite-tail N` (0..4096, default 0) is Flash-Next only. `0` splits a prefill at every rewrite frontier. A positive N splits only at the last N, so older history runs in full chunks. That is faster and not bit-identical to the passes the live session ran. Cache matching still uses the full frontier list. A warm prefill is unchanged only when the uncached new turn contains at most N rewrite frontiers. A small N can also speed that turn up: tail 1 was about 40 ms faster.
+`--rewrite-tail N` (0..4096, default 0) is Flash-Next only. Gemma 4 and Qwen3.5 warn at startup and ignore a non-zero N. `0` splits a prefill at every rewrite frontier. A positive N splits only at the last N, so older history runs in full chunks. That is faster and not bit-identical to the passes the live session ran. Cache matching still uses the full frontier list. A warm prefill is unchanged only when the uncached new turn contains at most N rewrite frontiers. A small N can also speed that turn up: tail 1 was about 40 ms faster.
 
 Every OpenAI-compatible response carries a unique `x-request-id` header, including streaming and
 error responses. Anthropic endpoints use their separate `request-id` contract.
@@ -115,8 +116,8 @@ The endpoint supports:
   processing without generation;
 - the `tool_call_max_tokens` extension (Gemma 4 only, at least 1): tokens inside tool calls count
   against it and all others against `max_tokens`; either limit ends the output with
-  `finish_reason:"length"`. Absent, there is one limit, as without the extension; other models
-  refuse the field;
+  `finish_reason:"length"`. Absent, there is one limit, as without the extension. Qwen3.5 and
+  Flash-Next reject the field. It is a request field, not a startup flag;
 - `temperature`, `top_p`, presence/frequency penalties, and signed integer `seed`;
 - the compatible `top_k` (`0..20`) and `min_p` (`0..1`) sampler extensions;
 - up to four non-empty stop strings, applied to both reasoning and answer output;
@@ -229,7 +230,7 @@ template cannot represent.
 
 For commonly generated OpenAI-compatible payloads, `repetition_penalty` is accepted only at its
 neutral value `1`, and `mm_processor_kwargs` when empty or containing only null values. String-form
-image/video URLs are also accepted.
+image URLs are also accepted, and video URLs are accepted when the build includes FFmpeg.
 
 Malformed protocol values return field-specific HTTP 400 errors. Invalid media sources, bytes, or
 decoded content use `invalid_media`; remote fetch and timeout failures retain their dedicated
@@ -456,7 +457,9 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   }'
 ```
 
-OpenAI image and video sources may be HTTP(S) URLs or base64 data URLs.
+OpenAI image and video sources may be HTTP(S) URLs or base64 data URLs. Windows fetches HTTP(S)
+with WinHTTP when the build has no libcurl. Video bytes need `NINFER_ENABLE_VIDEO`; a build
+without FFmpeg returns HTTP 400 `invalid_media`.
 
 Text and media requests use one complete-prompt context contract. After chat-template rendering and
 media-token expansion, the result must fit Engine `--max-context`. The current Vision runtime also
@@ -723,7 +726,7 @@ and content indices remain stable, and concatenated deltas equal the terminal It
 does not emit the Chat Completions `[DONE]` sentinel. With tools enabled, ordinary answer text still
 streams immediately; only an ambiguous `<tool_call>` suffix or the structured tool region is held.
 Chat Completions can stream that region instead when the server is started with `--stream-tool-calls`
-(off by default): the function name is sent once `<function=NAME>` is complete, then argument JSON
+(off by default, Flash-Next only; Gemma 4 and Qwen3.5 warn at startup and ignore it): the function name is sent once `<function=NAME>` is complete, then argument JSON
 fragments follow. The flag does not apply to Responses, Anthropic Messages, non-streaming requests,
 or grammar-constrained calls. A call cut off by the output limit ends where it was streamed, with
 no repaired arguments, and `finish_reason` is `length`. Pi does not run that call: it treats
@@ -951,7 +954,7 @@ Gemma 4 31B (an FP8 A8 artifact with the MTP assistant and the vision tower) ser
 a time. A voice client launches:
 
 ```
-ninfer-spo-serve <artifact> --port 8080 --model-id local --max-context 16384 --kv-dtype bf16 \
+ninfer-spo serve <artifact> --port 8080 --model-id local --max-context 16384 --kv-dtype bf16 \
     --spec mtp --draft-tokens 4 --vision --no-thinking \
     --device-state-slots 4 --host-context-mib 8192
 ```

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ninfer/types.h"
+#include "ninfer/types/capabilities.h"
 #include "models/qwen3_5/frontend/output_session.h"
 #include "models/registry.h"
 #include "runtime/contract/request.h"
@@ -81,6 +82,10 @@ public:
                         const ToolChoice& tool_choice                     = {}) const;
     [[nodiscard]] const StopPolicy& default_stop_policy() const noexcept;
     [[nodiscard]] const ModelSamplingDefaults& sampling_defaults() const noexcept;
+    // Qwen3.5 and Qwen3.5 MoE share this frontend. Neither implements these serve flags.
+    [[nodiscard]] static constexpr ModelCapabilities capabilities() noexcept {
+        return {.family = "qwen3_5"};
+    }
 
 private:
     class Impl;

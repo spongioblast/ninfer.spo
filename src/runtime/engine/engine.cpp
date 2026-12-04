@@ -548,6 +548,15 @@ bool Engine::is_available() const {
         impl_->core);
 }
 
+ModelCapabilities Engine::model_capabilities() const {
+    if (impl_ == nullptr) { throw std::logic_error("Engine is moved from"); }
+    return std::visit(
+        [](const auto& instance) -> ModelCapabilities {
+            return std::remove_cvref_t<decltype(instance->frontend)>::capabilities();
+        },
+        impl_->active);
+}
+
 bool Engine::keep_awake(const KeepAwake& request) {
     if (impl_ == nullptr) { throw std::logic_error("Engine is moved from"); }
     return std::visit(

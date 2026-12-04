@@ -11,7 +11,7 @@ if not defined NINFER_PPL_CORPUS (echo set NINFER_PPL_CORPUS to the perplexity m
 set "ROOT_OUT=%~dp0..\..\..\..\..\tmp\ninfer"
 if not exist "%ROOT_OUT%" mkdir "%ROOT_OUT%"
 set "OUT=%ROOT_OUT%\%2"
-set "PPL=%~dp0..\..\..\..\build-spo-%1\apps\ninfer-spo-perplexity.exe"
+set "PPL=%~dp0..\..\..\..\build-spo-%1\apps\ninfer-spo.exe"
 if not exist "%PPL%" (echo %PPL% not found & exit /b 1)
-"%PPL%" "%NINFER_MODEL%" --corpus "%NINFER_PPL_CORPUS%" --quick --kv-dtype bf16 --output "%OUT%" > "%OUT%.out" 2> "%OUT%.err"
+"%PPL%" perplexity "%NINFER_MODEL%" --corpus "%NINFER_PPL_CORPUS%" --quick --kv-dtype bf16 --output "%OUT%" > "%OUT%.out" 2> "%OUT%.err"
 exit /b %ERRORLEVEL%

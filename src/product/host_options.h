@@ -50,7 +50,7 @@ inline std::uint64_t parse_host_u64(const char* text, const char* flag) {
     return static_cast<std::uint64_t>(value);
 }
 
-// Host placement flags shared by ninfer-spo, ninfer-spo-serve, and ninfer_bench. Returns false
+// Host placement flags shared by ninfer-spo run, ninfer-spo serve, and ninfer_bench. Returns false
 // when `arg` is not one of them; `value()` consumes the flag's argument. --kv-headroom-mib is
 // stored in `kv_headroom_bytes` and applied by the caller where it resolves --kv-capacity.
 template <class NextValue>

@@ -2,6 +2,7 @@
 
 #include "models/gemma4/frontend/output_session.h"
 #include "models/gemma4/frontend/prompt.h"
+#include "ninfer/types/capabilities.h"
 
 #include <cstdint>
 #include <memory>
@@ -31,6 +32,10 @@ public:
     [[nodiscard]] std::string render(const PromptInput& input) const;
     [[nodiscard]] MediaCacheSummary media_cache_summary() const noexcept { return {}; }
     [[nodiscard]] ModelSamplingDefaults sampling_defaults() const noexcept;
+    // keep_awake_burst and the tool-call token limit. Streamed tool calls and rewrite tail are not read.
+    [[nodiscard]] static constexpr ModelCapabilities capabilities() noexcept {
+        return {.family = "gemma4", .keep_awake = true, .tool_call_max_tokens = true};
+    }
     [[nodiscard]] OutputSession make_output_session(const PreparedPrompt& prompt,
                                                     const StopPolicy& caller_stop,
                                                     const OutputOptions& output,

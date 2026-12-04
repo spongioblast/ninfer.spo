@@ -2,7 +2,7 @@
 
   python cross_path.py --build ..\\build-spo-dev --out cross.jsonl
 
-Restarts ninfer-spo-serve (port NINFER_PORT, default 8013). First a fresh server answers
+Restarts ninfer-spo serve (port NINFER_PORT, default 8013). First a fresh server answers
 continuation B (shared system prompt S plus user U2) at temperature 0. Then the server
 restarts, answers A (S plus a different user), then B again. B warm must equal B cold byte
 for byte, and its cache_n must be at least the token length of S. An exact repeat of one

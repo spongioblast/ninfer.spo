@@ -1,3 +1,6 @@
+#include "ninfer_spo/version.h"
+#include "serve_main.h"
+
 #include "core/console_output.h"
 #include "core/precise_sleep.h"
 #include "product/host_options.h"
@@ -30,16 +33,16 @@ void handle_signal(int) {
 
 } // namespace
 
-int main(int argc, char** argv) {
+int ninfer::serve::run_serve_main(int argc, char** argv) {
     ninfer::serve::ServeOptions options;
     try {
         options = ninfer::serve::parse_serve_options(argc, argv);
     } catch (const std::invalid_argument& exception) {
-        std::cerr << "ninfer-spo-serve: " << exception.what() << '\n';
+        std::cerr << argv[0] << ": " << exception.what() << '\n';
         std::cerr << ninfer::serve::serve_usage_text(argv[0]);
         return 1;
     } catch (const std::exception& exception) {
-        std::cerr << "ninfer-spo-serve: " << exception.what() << '\n';
+        std::cerr << argv[0] << ": " << exception.what() << '\n';
         return 1;
     }
     if (options.help_requested) {
@@ -51,10 +54,11 @@ int main(int argc, char** argv) {
     ninfer::apply_runtime_switch_flags(options.runtime_switches);
     ninfer::product::apply_host_tuning(options.host_residency, options.device);
     ninfer::product::LoggingRuntime logging(
-        {.logger_name  = "ninfer-spo-serve",
+        {.logger_name  = "ninfer-spo",
          .level        = options.log_level,
          .presentation = ninfer::product::LogPresentation::Service});
     const std::shared_ptr<spdlog::logger> logger = logging.logger();
+    logger->info("{}", ninfer::app::version_string());
     ninfer::product::StartupLogRenderer startup_log(logging);
     ninfer::serve::OperationalLog operational_log(logger);
     bool serving = false;

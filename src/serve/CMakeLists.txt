@@ -11,11 +11,14 @@ add_library(ninfer_serve STATIC
   openai_responses_state.cpp
   openai_responses_response.cpp
   anthropic_messages_request.cpp
+  anthropic_messages_content.cpp
+  anthropic_messages_tools.cpp
   anthropic_messages_response.cpp
   anthropic_messages_http.cpp
   openai_responses_store.cpp
   translate.cpp
   generation_service.cpp
+  capability_warnings.cpp
   request_events.cpp
   operational_log.cpp
   request_log.cpp

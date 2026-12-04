@@ -1,6 +1,6 @@
 # Perplexity evaluation
 
-`ninfer-spo-perplexity` measures the causal perplexity produced by a v3 `.ninfer` artifact. `scripts/build.cmd dev` writes it to `build-spo-dev/apps`.
+`ninfer-spo perplexity` measures the causal perplexity produced by a v3 `.ninfer` artifact. `scripts/build.cmd dev` writes it to `build-spo-dev/apps`.
 It uses the artifact's tokenizer, Text model, selected Main KV representation, final normalization,
 and main output head. It is an offline evaluator, not a serving endpoint or a logits-export API;
 the optional top-k dump below exists only to compare artifacts.
@@ -13,7 +13,7 @@ English reference text, English long-form text, Chinese reference text, and NInf
 `full` selects all streams; `--quick` selects one stream from each domain.
 
 ```bash
-ninfer-spo-perplexity <artifact> \
+ninfer-spo perplexity <artifact> \
   --corpus eval/corpora/perplexity-1m/manifest.json \
   --quick \
   --kv-dtype fp8
@@ -24,13 +24,13 @@ The default evaluation uses a 4,096-token context and a 2,048-token stride. Use 
 KV representations are `bf16`, `int8`, `fp8`, `nvfp4`, and `k8v4`.
 
 ```bash
-ninfer-spo-perplexity <artifact> \
+ninfer-spo perplexity <artifact> \
   --text notes.txt \
   --context 16384 --stride 8192 \
   --kv-dtype int8
 ```
 
-Run `ninfer-spo-perplexity --help` for the complete command surface. `<artifact>` is a text artifact from the [README](../README.md). The evaluator loads
+Run `ninfer-spo perplexity --help` for the complete command surface. `<artifact>` is a text artifact from the [README](../README.md). The evaluator loads
 the model once, reads and tokenizes every selected stream before scoring, and writes readable
 startup, corpus, scoring, and per-stream summaries to stderr. Interactive weight loading and
 scoring use one transient progress line; redirected scoring emits persistent progress every ten

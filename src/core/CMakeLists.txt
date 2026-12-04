@@ -17,6 +17,7 @@ add_library(ninfer_core STATIC
   decode_graph.cpp
   process_tuning.cpp
   runtime_options.cpp
+  cuda_error.cpp
   sha256.cpp
   nvml_memory.cpp
 )

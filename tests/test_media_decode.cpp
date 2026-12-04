@@ -1,11 +1,20 @@
 #include "media/decode/decode.h"
+#if defined(NINFER_HAVE_FFMPEG) && defined(NINFER_IMAGE_WIC)
+#include "media/decode/ffmpeg_still.h"
+#endif
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -126,6 +135,7 @@ void test_issue_20_unaligned_jpeg() {
     expect_pixel(image, 299, 199, blue, 3);
     expect_pixel(image, 150, 100, yellow, 4);
 
+#if defined(NINFER_HAVE_FFMPEG)
     const ninfer::media::decode::VideoInfo video_info =
         ninfer::media::decode::inspect_video(encoded, {}, 2.0, 4, 16);
     const ninfer::media::decode::Video video =
@@ -135,6 +145,22 @@ void test_issue_20_unaligned_jpeg() {
         video_info.indices != video.indices) {
         throw std::runtime_error("inspected video geometry differs from decoded video");
     }
+#else
+    auto expect_no_video = [](auto&& call) {
+        try {
+            call();
+            throw std::runtime_error("video was accepted without FFmpeg");
+        } catch (const ninfer::media::decode::Error& error) {
+            const std::string message = error.what();
+            if (error.kind() != ninfer::media::decode::ErrorKind::InvalidInput ||
+                message.find("NINFER_ENABLE_VIDEO") == std::string::npos) {
+                throw std::runtime_error(std::string("unexpected video error: ") + message);
+            }
+        }
+    };
+    expect_no_video([&] { ninfer::media::decode::inspect_video(encoded, {}, 2.0, 4, 16); });
+    expect_no_video([&] { ninfer::media::decode::decode_video(encoded, {}, 2.0, 4, 16); });
+#endif
 }
 
 // A JPEG whose leading bytes look like MPEG-TS packets made FFmpeg's content probe pick the mpegts
@@ -164,12 +190,187 @@ void test_jpeg_resembling_mpegts() {
     expect_pixel(image, 150, 100, {255, 200, 1}, 4);
 }
 
+std::vector<std::uint8_t> two_by_two_bmp() {
+    // Top-down colors after decode: red, green / blue, white. BMP stores bottom-up BGR.
+    std::vector<std::uint8_t> bytes(70, 0);
+    bytes[0] = 'B';
+    bytes[1] = 'M';
+    bytes[2] = 70;
+    bytes[10] = 54;
+    bytes[14] = 40;
+    bytes[18] = 2;
+    bytes[22] = 2;
+    bytes[26] = 1;
+    bytes[28] = 24;
+    const std::uint8_t pixels[] = {
+        255, 0, 0, 255, 255, 255, 0, 0,  // y = 1: blue, white
+        0, 0, 255, 0, 255, 0, 0, 0,      // y = 0: red, green
+    };
+    for (std::size_t i = 0; i < sizeof(pixels); ++i) { bytes[54 + i] = pixels[i]; }
+    return bytes;
+}
+
+void expect_exact(const ninfer::media::decode::Image& image, int x, int y,
+                  std::array<int, 3> expected) {
+    expect_pixel(image, x, y, expected, 0);
+}
+
+void test_bmp_and_gif_pixels() {
+    const ninfer::media::decode::Image bmp =
+        ninfer::media::decode::decode_image(two_by_two_bmp(), {});
+    if (bmp.width != 2 || bmp.height != 2) { throw std::runtime_error("BMP dimensions"); }
+    expect_exact(bmp, 0, 0, {255, 0, 0});
+    expect_exact(bmp, 1, 0, {0, 255, 0});
+    expect_exact(bmp, 0, 1, {0, 0, 255});
+    expect_exact(bmp, 1, 1, {255, 255, 255});
+
+    const std::uint8_t gif[] = {
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0xff, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02,
+        0x02, 0x44, 0x01, 0x00, 0x3b};
+    const ninfer::media::decode::Image frame = ninfer::media::decode::decode_image(
+        std::span<const std::uint8_t>(gif, sizeof(gif)), {});
+    if (frame.width != 1 || frame.height != 1) { throw std::runtime_error("GIF dimensions"); }
+    expect_exact(frame, 0, 0, {255, 0, 0});
+}
+
+std::vector<std::uint8_t> netpbm(std::string header, std::vector<std::uint8_t> samples) {
+    std::vector<std::uint8_t> bytes(header.begin(), header.end());
+    bytes.insert(bytes.end(), samples.begin(), samples.end());
+    return bytes;
+}
+
+void test_netpbm_pixels() {
+    const auto ppm = netpbm("P6\n# comment\n2 1\n255\n", {255, 0, 0, 0, 0, 255});
+    const auto color = ninfer::media::decode::decode_image(ppm, {});
+    if (color.width != 2 || color.height != 1) { throw std::runtime_error("PPM dimensions"); }
+    expect_exact(color, 0, 0, {255, 0, 0});
+    expect_exact(color, 1, 0, {0, 0, 255});
+    const auto info = ninfer::media::decode::inspect_image(ppm, {});
+    if (info.width != 2 || info.height != 1) { throw std::runtime_error("PPM inspect dimensions"); }
+
+    const auto gray = ninfer::media::decode::decode_image(netpbm("P5 1 2 15\n", {15, 0}), {});
+    expect_exact(gray, 0, 0, {255, 255, 255});
+    expect_exact(gray, 0, 1, {0, 0, 0});
+
+    for (const auto& broken : {netpbm("P6\n2 2\n255\n", {1, 2, 3}), netpbm("P6\n1 1\n65535\n", {0})}) {
+        try {
+            ninfer::media::decode::decode_image(broken, {});
+            throw std::runtime_error("broken Netpbm was accepted");
+        } catch (const ninfer::media::decode::Error& error) {
+            if (error.kind() != ninfer::media::decode::ErrorKind::InvalidInput) { throw; }
+        }
+    }
+}
+
+void test_input_budgets() {
+    ninfer::media::decode::Policy policy;
+    policy.max_bytes = 8;
+    const std::vector<std::uint8_t> jpeg = decode_base64(issue_20_jpeg_base64);
+    try {
+        ninfer::media::decode::decode_image(jpeg, policy);
+        throw std::runtime_error("oversized media was accepted");
+    } catch (const ninfer::media::decode::Error& error) {
+        if (error.kind() != ninfer::media::decode::ErrorKind::BudgetExceeded) { throw; }
+    }
+    try {
+        ninfer::media::decode::decode_image({}, {});
+        throw std::runtime_error("empty media was accepted");
+    } catch (const ninfer::media::decode::Error& error) {
+        if (error.kind() != ninfer::media::decode::ErrorKind::InvalidInput) { throw; }
+    }
+    const std::uint8_t garbage[] = {0, 1, 2, 3, 4, 5, 6, 7};
+    try {
+        ninfer::media::decode::inspect_image(std::span<const std::uint8_t>(garbage, sizeof(garbage)),
+                                             {});
+        throw std::runtime_error("unsupported media was accepted");
+    } catch (const ninfer::media::decode::Error& error) {
+        if (error.kind() != ninfer::media::decode::ErrorKind::InvalidInput) { throw; }
+    }
+}
+
+std::vector<std::uint8_t> read_fixture(const std::filesystem::path& path) {
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) { throw std::runtime_error("missing fixture " + path.string()); }
+    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(stream),
+                                     std::istreambuf_iterator<char>());
+}
+
+int max_abs_diff(const ninfer::media::decode::Image& left, const ninfer::media::decode::Image& right) {
+    if (left.width != right.width || left.height != right.height ||
+        left.rgb.size() != right.rgb.size()) {
+        throw std::runtime_error("backend geometry mismatch");
+    }
+    int diff = 0;
+    for (std::size_t i = 0; i < left.rgb.size(); ++i) {
+        diff = std::max(diff, std::abs(static_cast<int>(left.rgb[i]) - static_cast<int>(right.rgb[i])));
+    }
+    return diff;
+}
+
+void test_backend_comparison() {
+#if defined(NINFER_HAVE_FFMPEG) && defined(NINFER_IMAGE_WIC)
+    const std::filesystem::path root =
+        std::filesystem::path(NINFER_SOURCE_DIR) / "tests" / "fixtures" / "media";
+    struct Case {
+        const char* name;
+        int max_allowed;
+    };
+    const Case cases[] = {{"gradient.png", 0}, {"alpha.png", 0}, {"gradient.bmp", 0},
+                          {"gradient.gif", 0}, {"anim.gif", 0},   {"gradient.tif", 0},
+                          {"gradient.webp", 0}, {"gradient.jpg", 96}, {"orient6.jpg", 96}};
+    for (const Case& item : cases) {
+        const std::vector<std::uint8_t> bytes = read_fixture(root / item.name);
+        const ninfer::media::decode::Image wic = ninfer::media::decode::decode_image(bytes, {});
+        const ninfer::media::decode::Image ffmpeg =
+            ninfer::media::decode::ffmpeg_decode_still_image(bytes, {});
+        const int diff = max_abs_diff(wic, ffmpeg);
+        long long sum = 0;
+        std::size_t worst = 0;
+        int worst_diff = 0;
+        for (std::size_t i = 0; i < wic.rgb.size(); ++i) {
+            const int delta = std::abs(static_cast<int>(wic.rgb[i]) - static_cast<int>(ffmpeg.rgb[i]));
+            sum += delta;
+            if (delta > worst_diff) {
+                worst_diff = delta;
+                worst = i;
+            }
+        }
+        const std::size_t pixel = worst / 3;
+        const std::size_t channel = worst % 3;
+        std::cout << "compare " << item.name << " " << wic.width << "x" << wic.height
+                  << " max_abs=" << diff << " mean_abs="
+                  << (wic.rgb.empty() ? 0.0 : static_cast<double>(sum) / static_cast<double>(wic.rgb.size()))
+                  << " worst=(" << (pixel % static_cast<std::size_t>(wic.width)) << ","
+                  << (pixel / static_cast<std::size_t>(wic.width)) << ") ch=" << channel
+                  << " wic=" << static_cast<int>(wic.rgb[worst])
+                  << " ffmpeg=" << static_cast<int>(ffmpeg.rgb[worst]) << "\n";
+        if (diff > item.max_allowed) {
+            throw std::runtime_error(std::string(item.name) + " pixel diff " + std::to_string(diff));
+        }
+    }
+    const ninfer::media::decode::Image plain =
+        ninfer::media::decode::decode_image(read_fixture(root / "gradient.jpg"), {});
+    const ninfer::media::decode::Image turned =
+        ninfer::media::decode::decode_image(read_fixture(root / "orient6.jpg"), {});
+    if (turned.width != plain.height || turned.height != plain.width) {
+        throw std::runtime_error("EXIF orientation 6 did not swap dimensions");
+    }
+#else
+    std::cout << "compare skipped\n";
+#endif
+}
+
 } // namespace
 
 int main() {
     try {
         test_issue_20_unaligned_jpeg();
         test_jpeg_resembling_mpegts();
+        test_bmp_and_gif_pixels();
+        test_netpbm_pixels();
+        test_input_budgets();
+        test_backend_comparison();
         std::cout << "ok\n";
         return 0;
     } catch (const std::exception& error) {

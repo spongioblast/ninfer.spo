@@ -10,6 +10,7 @@ target_sources(ninfer_model_runtime PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/frontend/processor.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/frontend/tokenizer.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/frontend/tool_call_parser.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/frontend/tool_call_parser_stream.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/impl/ple_table.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/impl/runtime/prefix_identity.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/execution/prefill_graph.cpp

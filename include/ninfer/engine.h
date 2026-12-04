@@ -88,6 +88,8 @@ public:
     [[nodiscard]] std::uint32_t count_tokens(PromptInput input,
                                              const PreparationControl& control = {}) const;
     [[nodiscard]] ModelSamplingDefaults sampling_defaults() const;
+    // Flags the loaded family implements. Startup compares serve options with this set.
+    [[nodiscard]] ModelCapabilities model_capabilities() const;
 
     // Establishes queue membership synchronously with a fixed output consumer mode. Destroying an
     // unconsumed handle cancels its request; wait() owns result consumption and may run

@@ -67,7 +67,7 @@ The engine does not read these. The scripts, tests, and probes that do are named
 
 ## Server
 
-`ninfer-spo-serve` takes the artifact path first. Defaults are in `src/serve/serve_options.h`.
+`ninfer-spo serve` takes the artifact path first. Defaults are in `src/serve/serve_options.h`.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -102,10 +102,10 @@ The engine does not read these. The scripts, tests, and probes that do are named
 | `--draft-tokens` | | Draft length: `auto` or digits. MTP takes `auto` or 1..15. A model may allow less: Qwen3.5 MTP is 1..5. Gemma 4 `auto` is a fixed 6 drafts per round. Flash-Next `auto` is a confidence window whose default widest count is 7. |
 | `--draft-confidence` | 0.25 for `--spec mtp --draft-tokens auto` | 0, or a value in (0, 1). 0 turns confidence windows off. Rejected with a fixed `--draft-tokens`. The gate is captured in CUDA graphs. `--no-cuda-graph`, or `NINFER_MTP_BATCH_GRAPHS=0` when the batch is larger than one, leaves rounds on the statistics window. |
 | `--draft-window` | 7 | Flash-Next only, with `--spec mtp --draft-tokens auto` and `--draft-confidence` above 0. Widest window a lone round verifies, 7..15. Batched rounds stay at 7. Unset keeps 7. |
-| `--keep-awake-after-ms` | 0 | After each request, read weights for this many milliseconds so the GPU clocks stay up. 0 does not arm a schedule and does not cancel a manual `POST /v1/keep_awake`. A non-zero value re-arms when a request finishes, replacing a POST. 0..600000. |
-| `--keep-awake-every-ms` | 500 | Idle gap between keep-awake bursts, 10..60000. |
-| `--keep-awake-burst-ms` | 30 | Length of one keep-awake burst, 1..1000. |
-| `--rewrite-tail` | 0 | Flash-Next prefill splits at every rewrite frontier, or only the last N (1..4096). 0 is every frontier. A positive N is faster and not bit-identical to the passes the live session ran. A warm prefill is unchanged only when the uncached new turn has at most N rewrite frontiers; a small N can also speed that turn up (tail 1 was about 40 ms faster). |
+| `--keep-awake-after-ms` | 0 | After each request, read weights for this many milliseconds so the GPU clocks stay up. Gemma 4 and Flash-Next implement it. Qwen3.5 does not: startup prints `warning: --keep-awake-after-ms has no effect for qwen3_5; ignored` and leaves the flag unused. 0 does not arm a schedule and does not cancel a manual `POST /v1/keep_awake`. A non-zero value re-arms when a request finishes, replacing a POST. 0..600000. |
+| `--keep-awake-every-ms` | 500 | Idle gap between keep-awake bursts, 10..60000. Same families as `--keep-awake-after-ms`. A non-default value on Qwen3.5 warns at startup and is ignored. |
+| `--keep-awake-burst-ms` | 30 | Length of one keep-awake burst, 1..1000. Same families as `--keep-awake-after-ms`. A non-default value on Qwen3.5 warns at startup and is ignored. |
+| `--rewrite-tail` | 0 | Flash-Next prefill splits at every rewrite frontier, or only the last N (1..4096). 0 is every frontier. A positive N is faster and not bit-identical to the passes the live session ran. A warm prefill is unchanged only when the uncached new turn has at most N rewrite frontiers; a small N can also speed that turn up (tail 1 was about 40 ms faster). Gemma 4 and Qwen3.5 warn at startup and ignore a non-zero value. |
 | `--default-max-tokens` | 8192 | Used when the client omits `max_tokens`. |
 | `--default-thinking-budget` | | Thinking token budget. |
 | `--vision` | off | Enable vision. |
@@ -115,7 +115,7 @@ The engine does not read these. The scripts, tests, and probes that do are named
 | `--chat-template` | artifact | Override the chat template. |
 | `--no-thinking` | | Disable thinking. |
 | `--preserve-thinking` | | Keep reasoning for the next turn. |
-| `--stream-tool-calls` | off | Flash-Next Chat Completions streams each tool-call name, then argument JSON fragments. Off holds the tool region until the call is complete. Responses, Anthropic Messages, and grammar-constrained calls stay unchanged. |
+| `--stream-tool-calls` | off | Flash-Next Chat Completions streams each tool-call name, then argument JSON fragments. Off holds the tool region until the call is complete. Responses, Anthropic Messages, and grammar-constrained calls stay unchanged. Gemma 4 and Qwen3.5 warn at startup and ignore the flag. |
 | `--cors` | off | Permissive CORS. |
 | `--temperature` | | 0..2. |
 | `--top-p` | | 0..1. |
@@ -131,7 +131,7 @@ The engine does not read these. The scripts, tests, and probes that do are named
 | `--numa-node` | `NINFER_NUMA_NODE`, else the GPU's node | `N` or `off`. |
 | `--host-ram-budget-gib` | 200 | `0` skips the host RAM check. |
 
-`ninfer-spo`, `ninfer-spo-perplexity`, and `ninfer_bench` resolve the NUMA node the same way and tune the process before loading. `ninfer-spo` and `ninfer_bench` also take the four host flags above.
+`ninfer-spo` and `ninfer_bench` resolve the NUMA node the same way and tune the process before loading. `ninfer-spo run` and `ninfer_bench` also take the four host flags above.
 
 ## CLI
 

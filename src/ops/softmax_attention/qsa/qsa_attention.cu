@@ -3,6 +3,8 @@
 
 #include "ops/softmax_attention/qsa/qsa_common.cuh"
 
+#include "core/device.h"
+
 namespace ninfer::ops::flash_next_qsa_detail {
 namespace {
 
@@ -814,5 +816,71 @@ template __global__ void selected_attention_split_kernel<KvCode::Int8>(
     int logical_pages, const int* cache_positions, const int* valid_columns,
     const int* table_rows, int width, int tokens, float* partial_maximum,
     float* partial_denominator, float* partial_numerator, int num_splits);
+
+template <KvCode Code>
+void launch_selected_attention_batched(
+    dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream, const __nv_bfloat16* query,
+    const void* key_pages, const void* value_pages, const __half* key_scales,
+    const __half* value_scales, const int* indices, const int* tables, int logical_pages,
+    const int* cache_positions, const int* valid_columns, const int* table_rows, int width,
+    int tokens, int num_splits, float* partial_maximum, float* partial_denominator,
+    float* partial_numerator, __nv_bfloat16* output) {
+    static const cudaError_t configured = cudaFuncSetAttribute(
+        selected_attention_batched_kernel<Code>, cudaFuncAttributeMaxDynamicSharedMemorySize,
+        kPrefillSharedBytes);
+    CUDA_CHECK(configured);
+    selected_attention_batched_kernel<Code><<<grid, block, shared, stream>>>(
+        query, key_pages, value_pages, key_scales, value_scales, indices, tables, logical_pages,
+        cache_positions, valid_columns, table_rows, width, tokens, num_splits, partial_maximum,
+        partial_denominator, partial_numerator, output);
+}
+
+template <KvCode Code>
+void launch_selected_attention_split(
+    dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream, const __nv_bfloat16* query,
+    const void* key_pages, const void* value_pages, const __half* key_scales,
+    const __half* value_scales, const int* indices, const int* tables, int logical_pages,
+    const int* cache_positions, const int* valid_columns, const int* table_rows, int width,
+    int tokens, float* partial_maximum, float* partial_denominator, float* partial_numerator,
+    int num_splits) {
+    selected_attention_split_kernel<Code><<<grid, block, shared, stream>>>(
+        query, key_pages, value_pages, key_scales, value_scales, indices, tables, logical_pages,
+        cache_positions, valid_columns, table_rows, width, tokens, partial_maximum,
+        partial_denominator, partial_numerator, num_splits);
+}
+
+void launch_reduce_selected_attention_splits(
+    dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream, const float* partial_maximum,
+    const float* partial_denominator, const float* partial_numerator, const int* valid_columns,
+    int width, int tokens, __nv_bfloat16* output, int num_splits) {
+    reduce_selected_attention_splits_kernel<<<grid, block, shared, stream>>>(
+        partial_maximum, partial_denominator, partial_numerator, valid_columns, width, tokens,
+        output, num_splits);
+}
+
+template void launch_selected_attention_batched<KvCode::Bf16>(
+    dim3, dim3, std::size_t, cudaStream_t, const __nv_bfloat16*, const void*, const void*,
+    const __half*, const __half*, const int*, const int*, int, const int*, const int*,
+    const int*, int, int, int, float*, float*, float*, __nv_bfloat16*);
+template void launch_selected_attention_batched<KvCode::Fp8>(
+    dim3, dim3, std::size_t, cudaStream_t, const __nv_bfloat16*, const void*, const void*,
+    const __half*, const __half*, const int*, const int*, int, const int*, const int*,
+    const int*, int, int, int, float*, float*, float*, __nv_bfloat16*);
+template void launch_selected_attention_batched<KvCode::Int8>(
+    dim3, dim3, std::size_t, cudaStream_t, const __nv_bfloat16*, const void*, const void*,
+    const __half*, const __half*, const int*, const int*, int, const int*, const int*,
+    const int*, int, int, int, float*, float*, float*, __nv_bfloat16*);
+template void launch_selected_attention_split<KvCode::Bf16>(
+    dim3, dim3, std::size_t, cudaStream_t, const __nv_bfloat16*, const void*, const void*,
+    const __half*, const __half*, const int*, const int*, int, const int*, const int*,
+    const int*, int, int, float*, float*, float*, int);
+template void launch_selected_attention_split<KvCode::Fp8>(
+    dim3, dim3, std::size_t, cudaStream_t, const __nv_bfloat16*, const void*, const void*,
+    const __half*, const __half*, const int*, const int*, int, const int*, const int*,
+    const int*, int, int, float*, float*, float*, int);
+template void launch_selected_attention_split<KvCode::Int8>(
+    dim3, dim3, std::size_t, cudaStream_t, const __nv_bfloat16*, const void*, const void*,
+    const __half*, const __half*, const int*, const int*, int, const int*, const int*,
+    const int*, int, int, float*, float*, float*, int);
 
 } // namespace ninfer::ops::flash_next_qsa_detail

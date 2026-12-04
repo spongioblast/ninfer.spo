@@ -1,8 +1,8 @@
-"""HTTP smoke test of a Gemma 4 ninfer-spo-serve for voice chat, standard library only.
+"""HTTP smoke test of a Gemma 4 ninfer-spo serve for voice chat, standard library only.
 
 Start the server first, for example:
 
-  ninfer-spo-serve <artifact> --port 8080 --model-id local --max-context 16384 --kv-dtype bf16 \
+  ninfer-spo serve <artifact> --port 8080 --model-id local --max-context 16384 --kv-dtype bf16 \
       --spec mtp --draft-tokens 4 --vision --no-thinking \
       --device-state-slots 4 --host-context-mib 8192
 

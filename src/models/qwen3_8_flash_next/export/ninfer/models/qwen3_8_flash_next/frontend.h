@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ninfer/types.h"
+#include "ninfer/types/capabilities.h"
 #include "runtime/contract/execution.h"
 #include "runtime/contract/request.h"
 #include "runtime/contract/resources.h"
@@ -160,6 +161,13 @@ public:
                         const std::optional<OutputConstraint>& constraint = {},
                         const ToolChoice& tool_choice                     = {}) const;
     [[nodiscard]] const StopPolicy& default_stop_policy() const noexcept;
+    // Weight keep-awake, streamed tool calls, and rewrite-tail prefill splits. No tool-call token cap.
+    [[nodiscard]] static constexpr ModelCapabilities capabilities() noexcept {
+        return {.family            = "qwen3_8_flash_next",
+                .keep_awake        = true,
+                .stream_tool_calls = true,
+                .rewrite_tail      = true};
+    }
 
 private:
     class Impl;

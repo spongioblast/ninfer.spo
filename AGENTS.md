@@ -45,7 +45,7 @@ Record the work in the inventory before editing a wide surface, and close the ro
 
 ## Releases
 
-Changes go under `## Unreleased` at the top of `CHANGELOG.md`. To release, rename that heading to `## X.Y.Z`, commit, push `main`, then push the tag `vX.Y.Z`. The tag starts `.github/workflows/build.yml`, which builds on Windows and publishes release `vX.Y.Z` with that section as its text; it fails when the section is missing. A push to `main` only compiles.
+Changes go under `## Unreleased` at the top of `CHANGELOG.md`. To release, rename that heading to `## X.Y.Z`, set `VERSION X.Y.Z` in the `project()` call of `CMakeLists.txt`, commit, push `main`, then push the tag `vX.Y.Z`. The tag starts `.github/workflows/build.yml`, which builds on Windows and publishes release `vX.Y.Z` with that section as its text; it fails when the section is missing or when `ninfer-spo --version` does not report X.Y.Z. A push to `main` builds and runs the CPU tests without publishing.
 
 ## Where to read
 

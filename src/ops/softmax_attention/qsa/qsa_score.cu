@@ -2,6 +2,8 @@
 
 #include "ops/softmax_attention/qsa/qsa_common.cuh"
 
+#include "core/device.h"
+
 namespace ninfer::ops::flash_next_qsa_detail {
 
 __global__ void score_groups_batched_kernel(
@@ -390,6 +392,43 @@ __launch_bounds__(64, 4) __global__ void score_groups_mma_tokens_kernel(
         }
         __syncthreads();
     }
+}
+
+void launch_score_groups_batched(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                                 const __nv_bfloat16* query, const __nv_bfloat16* compressed_pages,
+                                 const int* tables, int logical_pages, const int* cache_positions,
+                                 const int* valid_columns, const int* table_rows, int width,
+                                 int tokens, int group_extent, int score_stride, float* scores) {
+    score_groups_batched_kernel<<<grid, block, shared, stream>>>(
+        query, compressed_pages, tables, logical_pages, cache_positions, valid_columns, table_rows,
+        width, tokens, group_extent, score_stride, scores);
+}
+
+void launch_score_groups_mma(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                             const __nv_bfloat16* query, const __nv_bfloat16* compressed_pages,
+                             const int* tables, int logical_pages, const int* cache_positions,
+                             const int* valid_columns, const int* table_rows, int width,
+                             int group_extent, int score_stride, float* scores) {
+    static const cudaError_t configured = cudaFuncSetAttribute(
+        score_groups_mma_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, kScoreSharedBytes);
+    CUDA_CHECK(configured);
+    score_groups_mma_kernel<<<grid, block, shared, stream>>>(
+        query, compressed_pages, tables, logical_pages, cache_positions, valid_columns, table_rows,
+        width, group_extent, score_stride, scores);
+}
+
+void launch_score_groups_mma_tokens(
+    dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream, const __nv_bfloat16* query,
+    const __nv_bfloat16* compressed_pages, const int* tables, int logical_pages,
+    const int* cache_positions, const int* valid_columns, const int* table_rows, int width,
+    int tokens, int group_extent, int score_stride, float* scores) {
+    static const cudaError_t configured = cudaFuncSetAttribute(
+        score_groups_mma_tokens_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
+        kScoreTokensSharedBytes);
+    CUDA_CHECK(configured);
+    score_groups_mma_tokens_kernel<<<grid, block, shared, stream>>>(
+        query, compressed_pages, tables, logical_pages, cache_positions, valid_columns, table_rows,
+        width, tokens, group_extent, score_stride, scores);
 }
 
 } // namespace ninfer::ops::flash_next_qsa_detail

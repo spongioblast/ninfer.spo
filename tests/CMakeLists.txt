@@ -16,3 +16,5 @@ include(ops/tests.cmake)
 set_property(TEST ninfer_chat_templates_test ninfer_regex_choice_oracle_test
   ninfer_json_schema_oracle_test ninfer_qwen3_5_tool_schema_oracle_test
   APPEND PROPERTY ENVIRONMENT "PYTHONUTF8=1")
+
+include(cmake/CpuTests.cmake)

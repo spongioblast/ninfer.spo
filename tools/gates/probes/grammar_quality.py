@@ -1,4 +1,4 @@
-"""Compare unconstrained and constrained answers at temperature 0 (ninfer-spo-serve on NINFER_PORT, default 8013)."""
+"""Compare unconstrained and constrained answers at temperature 0 (ninfer-spo serve on NINFER_PORT, default 8013)."""
 import json
 import os
 import sys

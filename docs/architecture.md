@@ -64,4 +64,4 @@ Constrained output (grammar, JSON schema, JSON object, regex, choice) is applied
 - `getenv` for `NINFER_*` is read in `src/core/runtime_options.cpp`. Serve flags override those switches.
 - Kernels stay as they are unless an op oracle passes and, when tokens move, perplexity is unchanged.
 - Qwen3.5, Flash-Next, and Gemma 4 do not include each other.
-- The build compiles only `sm_120a`.
+- The build compiles SASS for `sm_120a` only (`120a-real`, no PTX).

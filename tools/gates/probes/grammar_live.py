@@ -1,4 +1,4 @@
-"""Live constrained-decoding checks against ninfer-spo-serve on NINFER_PORT (default 8013)."""
+"""Live constrained-decoding checks against ninfer-spo serve on NINFER_PORT (default 8013)."""
 import json
 import os
 import sys

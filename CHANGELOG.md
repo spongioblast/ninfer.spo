@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- One executable: `ninfer-spo serve`, `ninfer-spo perplexity`, and `ninfer-spo run` replace `ninfer-spo-serve.exe` and `ninfer-spo-perplexity.exe`. A first argument that is not a command is still the artifact for one request. `ninfer-spo --version` prints the version and git short sha, and the server logs it at startup. `scripts/serve.cmd` and `scripts/serve.sh` start `ninfer-spo serve`.
+- The Windows release is one 32 MB `ninfer-spo.exe` instead of three 260 MB executables and five FFmpeg DLLs (895 MB). CUDA code is compiled without separable compilation (the only cross-file launches, in Flash-Next QSA, moved into their kernels' files), as `sm_120a` SASS without PTX, without `-lineinfo` (`NINFER_CUDA_LINEINFO=ON` adds it), and compressed for size. Flash-Next and Gemma 4 greedy replies are identical to 0.1.0 on 12 of 12 prompts each, at the same speed. The dev build directory went from 46 GB to 2.6 GB.
+- Windows decodes still images with the Windows Imaging Component; binary PPM and PGM are read by ninfer on every platform. FFmpeg is only for video (`NINFER_ENABLE_VIDEO`, on when FFmpeg is found). A build without it answers a video request with HTTP 400. Releases are built without video.
+- Windows builds without libcurl fetch `http(s)` image URLs with WinHTTP under the same rules as curl: no proxy, manual redirects with the address checks at every hop, the byte cap, timeouts, and cancellation.
+- A failed keep-awake burst logs one line and stops keep-awake until the next request, instead of failing every later request. A CUDA error that kills the context still stops the engine.
+- The server warns once per flag that the loaded model family ignores (`--stream-tool-calls`, `--rewrite-tail`, the keep-awake flags), for example `warning: --rewrite-tail has no effect for gemma4; ignored`.
+- The unused `kimi_delta_attention` op is gone. Five files near the size cap were split.
+- CI runs `tools/repo_health/health.py all` and the 53 tests that pass without a GPU (`ctest -L cpu`, listed in `tests/cmake/CpuTests.cmake`). A release tag must match the CMake project version.
+
 ## 0.1.0
 
 The first numbered release. It covers everything since `base`, including the builds published as `windows-b86f6b6`, `windows-b1deb78`, and `windows-a0c8f64`.

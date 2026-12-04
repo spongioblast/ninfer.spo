@@ -18,8 +18,8 @@ Each directory owns one layer. The gate names are `python tools/gates/run.py` le
 | `src/text` | Grammar and constrained decoding | `src/text` | `tests/text` | `full` (`grammar`) |
 | `src/artifact` | `.ninfer` container read and bind | `src/artifact` | `tests/artifact` | `quick` |
 | `src/product` | Logging, host options, prompt input, media acquire | `src/product/host_options.h` | serve and CLI option tests | `quick` |
-| `src/media` | Image and video decode | `src/media` | media tests under `tests` | `quick` |
-| `apps` | `ninfer-spo`, `ninfer-spo-serve`, `ninfer-spo-perplexity` | `apps/CMakeLists.txt` | the option tests | `quick` |
+| `src/media` | WIC still images on Windows; FFmpeg video when `NINFER_ENABLE_VIDEO` is on | `src/media` | media tests under `tests` | `quick` |
+| `apps` | `ninfer-spo` (`run`, `serve`, `perplexity`) | `apps/ninfer_spo/main.cpp` | the option tests | `quick` |
 | `tools/gates` | Gate runner and probes | `tools/gates/run.py` | the probes' self-tests | the level you run |
 | `tools/repo_health` | Size, layer, language, and doc checks | `tools/repo_health/health.py` | | `quick` |
 | `docs/maintainer` | Format and op references that are still in use | | | `health.py lang` |
@@ -32,33 +32,29 @@ Each directory owns one layer. The gate names are `python tools/gates/run.py` le
 |---:|---|
 | 2038 | `tools/bench/ttft/cases.py` |
 | 1547 | `tools/bench/ttft/report.py` |
-| 1377 | `src/ops/sparse_moe/flash_next/flash_next_moe.cu` |
+| 1378 | `src/ops/sparse_moe/flash_next/flash_next_moe.cu` |
 | 1329 | `tools/bench/run_serve_corpus.py` |
 | 1204 | `src/models/qwen3_5/program/transactions/reclaim.cpp` |
 | 1203 | `src/ops/launcher/hyperconnection.cu` |
 | 1196 | `src/models/qwen3_8_flash_next/frontend/tokenizer.cpp` |
-| 1175 | `src/program/storage/kv_address_space.h` |
 | 1151 | `tools/bench/run_serve_concurrency.py` |
-| 1138 | `src/models/gemma4/program/program.cpp` |
-| 1105 | `src/runtime/engine/engine_core.h` |
 | 1098 | `src/models/qwen3_5/frontend/processor.cpp` |
 | 1095 | `src/models/qwen3_8_flash_next/frontend/processor.cpp` |
-| 1076 | `src/serve/anthropic_messages_request.cpp` |
 | 1026 | `src/ops/wrapper/gdn_input_proj.cpp` |
 | 1001 | `tools/convert/qwen3_5.py` |
+| 1000 | `src/serve/request_log.cpp` |
 | 1000 | `src/models/qwen3_5/frontend/tokenizer.cpp` |
-| 994 | `src/serve/request_log.cpp` |
 | 977 | `src/core/paged_kv_cache.cpp` |
 | 975 | `src/models/qwen3_5/program/planning/startup.cpp` |
-| 966 | `src/models/qwen3_5/frontend/frontend.cpp` |
+| 969 | `src/models/qwen3_5/frontend/frontend.cpp` |
+| 896 | `src/serve/openai_chat_request.cpp` |
+| 886 | `src/ops/softmax_attention/qsa/qsa_attention.cu` |
+| 885 | `src/models/qwen3_8_flash_next/program/v3_program.cpp` |
 | 879 | `tools/bench/ttft/render.py` |
-| 875 | `src/models/qwen3_8_flash_next/program/v3_program.cpp` |
-| 864 | `src/serve/openai_chat_request.cpp` |
 | 859 | `src/ops/sparse_moe/prefill/sparse_moe_prefill_gemm.cuh` |
 | 840 | `src/models/qwen3_5/program/decode.cpp` |
 | 831 | `tools/bench/ttft/build_fixtures.py` |
-| 818 | `src/ops/softmax_attention/qsa/qsa_attention.cu` |
-| 793 | `src/models/qwen3_8_flash_next/impl/runtime/layouts.cpp` |
+| 813 | `src/models/qwen3_8_flash_next/impl/runtime/layouts.cpp` |
 | 782 | `tools/convert/gemma4.py` |
 | 779 | `src/models/qwen3_5/program/prefill.cpp` |
 | 778 | `src/models/qwen3_8_flash_next/impl/runtime/state_image_store.h` |
@@ -70,5 +66,9 @@ Each directory owns one layer. The gate names are `python tools/gates/run.py` le
 | 757 | `tests/convert/test_gemma4.py` |
 | 757 | `src/ops/linear/q4/q4_g32_w4a8.cu` |
 | 753 | `src/ops/linear_attention/gated_delta_net/chunked/prepare_wy_wu.cuh` |
+| 751 | `src/runtime/engine/context_cache/resource_sources.inl` |
+| 751 | `src/models/qwen3_8_flash_next/program/p3.cpp` |
+| 739 | `src/models/gemma4/program/program.cpp` |
+| 728 | `tools/bench/run_serve_ttft_campaign.py` |
 
 <!-- health:sizes:end -->

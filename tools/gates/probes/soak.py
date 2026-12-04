@@ -1,4 +1,4 @@
-"""Pi-like soak against ninfer-spo-serve on NINFER_PORT (default 8013) with a resource monitor.
+"""Pi-like soak against ninfer-spo serve on NINFER_PORT (default 8013) with a resource monitor.
 
   python soak.py --selftest
   python soak.py --minutes 60 --workers 2 --out soak_c2
@@ -279,8 +279,11 @@ def worker(index, deadline, pool, count, out, lock, errors):
 
 
 def serve_pid():
-    for proc in psutil.process_iter(["name"]):
-        if proc.info["name"] == "ninfer-spo-serve.exe":
+    # run and perplexity share ninfer-spo.exe. Sample the serve subcommand only.
+    for proc in psutil.process_iter(["name", "cmdline"]):
+        name = proc.info.get("name")
+        cmdline = proc.info.get("cmdline") or []
+        if name == "ninfer-spo.exe" and len(cmdline) >= 2 and cmdline[1] == "serve":
             return proc.pid
     return None
 

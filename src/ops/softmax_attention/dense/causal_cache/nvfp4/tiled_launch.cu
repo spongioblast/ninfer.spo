@@ -1,4 +1,5 @@
-// Non-RDC compilation is required for the producer/consumer register redistribution.
+// Producer/consumer register redistribution (setmaxnreg) requires compilation without
+// relocatable device code.
 #include "ops/softmax_attention/dense/causal_cache/nvfp4/tiled_launch.h"
 #include "ops/softmax_attention/dense/causal_cache/nvfp4/instances.h"
 #include "ops/softmax_attention/dense/causal_cache/nvfp4/tiled_launch.cuh"

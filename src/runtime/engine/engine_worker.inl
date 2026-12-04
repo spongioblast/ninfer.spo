@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/cuda_error.h"
+
 #include <cstdio>
 
 namespace ninfer::runtime {
@@ -105,6 +107,23 @@ void EngineCore<Instance>::fail_all_locked(std::exception_ptr error) noexcept
     publish_runtime_stats();
 }
 
+inline void log_keep_awake_failure(std::exception_ptr error) noexcept {
+    try {
+        std::string what = "non-standard exception";
+        try {
+            std::rethrow_exception(error);
+        } catch (const std::exception& caught) {
+            what = caught.what();
+        } catch (...) {
+        }
+        std::fprintf(stderr,
+                     "keep-awake burst failed; stopping keep-awake for this idle period: %s\n",
+                     what.c_str());
+        std::fflush(stderr);
+    } catch (...) {
+    }
+}
+
 template <class Instance>
 void EngineCore<Instance>::worker_loop() noexcept
 {
@@ -154,10 +173,21 @@ void EngineCore<Instance>::worker_loop() noexcept
                                awake_epoch_.load(std::memory_order_acquire) != awake_seen;
                     });
                 } catch (...) {
-                    auto error = std::current_exception();
-                    report_engine_failure("keep awake", std::nullopt, error);
-                    fail_all_locked(error);
-                    return;
+                    const std::exception_ptr error = std::current_exception();
+                    // Optional idle work. A dead CUDA context still stops the server; any other
+                    // failure only ends this keep-awake schedule.
+                    if (cuda_error_is_fatal(cuda_context_failure(device_.stream))) {
+                        report_engine_failure("keep awake", std::nullopt, error);
+                        fail_all_locked(error);
+                        return;
+                    }
+                    log_keep_awake_failure(error);
+                    {
+                        std::lock_guard lock(queue_mutex_);
+                        awake_until_ = {};
+                    }
+                    last_work_ = Clock::now();
+                    continue;
                 }
                 if (ran) {
                     awake_bursts_.fetch_add(1, std::memory_order_relaxed);

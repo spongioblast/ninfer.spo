@@ -268,4 +268,77 @@ __global__ void compress_index_groups_kernel(__nv_bfloat16* raw_pages,
         __float2bfloat16_rn(pooled);
 }
 
+void launch_split_query_gate(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                             const __nv_bfloat16* packed, __nv_bfloat16* query,
+                             __nv_bfloat16* gate, int tokens) {
+    split_query_gate_kernel<<<grid, block, shared, stream>>>(packed, query, gate, tokens);
+}
+
+void launch_expand_text_positions(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                                  const int* input, int* output, int tokens) {
+    expand_text_positions_kernel<<<grid, block, shared, stream>>>(input, output, tokens);
+}
+
+void launch_prepare_index_query(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                                const __nv_bfloat16* projected, const __nv_bfloat16* norm_weight,
+                                const int* positions, int tokens, __nv_bfloat16* output) {
+    prepare_index_query_kernel<<<grid, block, shared, stream>>>(projected, norm_weight, positions,
+                                                                tokens, output);
+}
+
+void launch_append_cache(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                         const __nv_bfloat16* key, const __nv_bfloat16* value,
+                         const __nv_bfloat16* raw_index_key, const int* cache_positions,
+                         const int* rope_positions, const int* valid_columns,
+                         const int* table_rows, int width, int batch, int logical_pages,
+                         const int* tables, __nv_bfloat16* key_pages, __nv_bfloat16* value_pages,
+                         __nv_bfloat16* raw_pages, int* position_pages) {
+    append_cache_kernel<<<grid, block, shared, stream>>>(
+        key, value, raw_index_key, cache_positions, rope_positions, valid_columns, table_rows,
+        width, batch, logical_pages, tables, key_pages, value_pages, raw_pages, position_pages);
+}
+
+void launch_append_cache_fp8(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                             const __nv_bfloat16* key, const __nv_bfloat16* value,
+                             const __nv_bfloat16* raw_index_key, const int* cache_positions,
+                             const int* rope_positions, const int* valid_columns,
+                             const int* table_rows, int width, int batch, int logical_pages,
+                             const int* tables, std::uint8_t* key_pages, std::uint8_t* value_pages,
+                             __half* key_scales, __half* value_scales, __nv_bfloat16* raw_pages,
+                             int* position_pages) {
+    append_cache_fp8_kernel<<<grid, block, shared, stream>>>(
+        key, value, raw_index_key, cache_positions, rope_positions, valid_columns, table_rows,
+        width, batch, logical_pages, tables, key_pages, value_pages, key_scales, value_scales,
+        raw_pages, position_pages);
+}
+
+void launch_append_cache_int8(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                              const __nv_bfloat16* key, const __nv_bfloat16* value,
+                              const __nv_bfloat16* raw_index_key, const int* cache_positions,
+                              const int* rope_positions, const int* valid_columns,
+                              const int* table_rows, int width, int batch, int logical_pages,
+                              const int* tables, std::int8_t* key_pages, std::int8_t* value_pages,
+                              __half* key_scales, __half* value_scales, __nv_bfloat16* raw_pages,
+                              int* position_pages) {
+    append_cache_int8_kernel<<<grid, block, shared, stream>>>(
+        key, value, raw_index_key, cache_positions, rope_positions, valid_columns, table_rows,
+        width, batch, logical_pages, tables, key_pages, value_pages, key_scales, value_scales,
+        raw_pages, position_pages);
+}
+
+void launch_hadamard_rows(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                          __nv_bfloat16* rows, int row_count) {
+    hadamard_rows_kernel<<<grid, block, shared, stream>>>(rows, row_count);
+}
+
+void launch_compress_index_groups(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                                  __nv_bfloat16* raw_pages, const int* position_pages,
+                                  const __nv_bfloat16* key_norm, const int* cache_positions,
+                                  const int* valid_columns, const int* table_rows, int width,
+                                  int batch, int logical_pages, const int* tables) {
+    compress_index_groups_kernel<<<grid, block, shared, stream>>>(
+        raw_pages, position_pages, key_norm, cache_positions, valid_columns, table_rows, width,
+        batch, logical_pages, tables);
+}
+
 } // namespace ninfer::ops::flash_next_qsa_detail

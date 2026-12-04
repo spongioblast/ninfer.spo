@@ -73,7 +73,8 @@ void flash_next_expand_text_positions(const Tensor& positions, Tensor& mrope_pos
         mrope_positions.ne[2] != 3 || mrope_positions.ne[3] != 1) {
         throw std::invalid_argument("flash_next_expand_text_positions: invalid geometry");
     }
-    expand_text_positions_kernel<<<(3 * tokens + 255) / 256, 256, 0, stream>>>(
+    launch_expand_text_positions(
+        dim3((3 * tokens + 255) / 256), dim3(256), 0, stream,
         static_cast<const int*>(positions.data), static_cast<int*>(mrope_positions.data), tokens);
     CUDA_CHECK(cudaGetLastError());
 }
@@ -136,8 +137,8 @@ void flash_next_project_query_gate(const Tensor& input, const Weight& query_gate
     linear(input, query_gate, packed, stream, bf16_gemm);
     const int blocks = static_cast<int>(std::min<std::int64_t>(
         4096, (query.numel() + 255) / 256));
-    split_query_gate_kernel<<<blocks, 256, 0, stream>>>(
-        static_cast<const __nv_bfloat16*>(packed.data),
+    launch_split_query_gate(
+        dim3(blocks), dim3(256), 0, stream, static_cast<const __nv_bfloat16*>(packed.data),
         static_cast<__nv_bfloat16*>(query.data), static_cast<__nv_bfloat16*>(gate.data), tokens);
     CUDA_CHECK(cudaGetLastError());
 }
@@ -248,8 +249,9 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
     rope(rope_view, 64, kTheta, normalized_query_heads, normalized_key_heads,
          DeviceExecutionView{stream, rope_sms});
     if (code != KvCode::Bf16) {
-        hadamard_rows_kernel<<<tokens * kQueryHeads, 32, 0, stream>>>(
-            static_cast<__nv_bfloat16*>(normalized_query.data), tokens * kQueryHeads);
+        launch_hadamard_rows(dim3(tokens * kQueryHeads), dim3(32), 0, stream,
+                             static_cast<__nv_bfloat16*>(normalized_query.data),
+                             tokens * kQueryHeads);
     }
     Tensor index_key = workspace.alloc(DType::BF16, {128, tokens});
     linear(input, weights.index_key, index_key, stream, bf16_gemm);
@@ -258,7 +260,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
         Tensor index_query_projected = workspace.alloc(DType::BF16, {512, tokens});
         linear(input, weights.index_query, index_query_projected, stream, bf16_gemm);
         index_query = workspace.alloc(DType::BF16, {512, tokens});
-        prepare_index_query_kernel<<<dim3(kIndexHeads, tokens), kIndexDim, 0, stream>>>(
+        launch_prepare_index_query(
+            dim3(kIndexHeads, tokens), dim3(kIndexDim), 0, stream,
             static_cast<const __nv_bfloat16*>(index_query_projected.data),
             static_cast<const __nv_bfloat16*>(weights.index_query_norm.data),
             static_cast<const int*>(rope_view.data), tokens,
@@ -266,7 +269,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
     }
     const int logical_pages = cache.block_tables.ne[0];
     if (fp8_cache) {
-        append_cache_fp8_kernel<<<tokens, 64, 0, stream>>>(
+        launch_append_cache_fp8(
+            dim3(tokens), dim3(64), 0, stream,
             static_cast<const __nv_bfloat16*>(normalized_key.data),
             static_cast<const __nv_bfloat16*>(value.data),
             static_cast<const __nv_bfloat16*>(index_key.data),
@@ -280,7 +284,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
             static_cast<__nv_bfloat16*>(cache.auxiliary_pages[0].data),
             static_cast<int*>(cache.auxiliary_pages[1].data));
     } else if (int8_cache) {
-        append_cache_int8_kernel<<<tokens, 64, 0, stream>>>(
+        launch_append_cache_int8(
+            dim3(tokens), dim3(64), 0, stream,
             static_cast<const __nv_bfloat16*>(normalized_key.data),
             static_cast<const __nv_bfloat16*>(value.data),
             static_cast<const __nv_bfloat16*>(index_key.data),
@@ -294,7 +299,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
             static_cast<__nv_bfloat16*>(cache.auxiliary_pages[0].data),
             static_cast<int*>(cache.auxiliary_pages[1].data));
     } else {
-        append_cache_kernel<<<tokens, 256, 0, stream>>>(
+        launch_append_cache(
+            dim3(tokens), dim3(256), 0, stream,
             static_cast<const __nv_bfloat16*>(normalized_key.data),
             static_cast<const __nv_bfloat16*>(value.data),
             static_cast<const __nv_bfloat16*>(index_key.data),
@@ -306,7 +312,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
             static_cast<__nv_bfloat16*>(cache.auxiliary_pages[0].data),
             static_cast<int*>(cache.auxiliary_pages[1].data));
     }
-    compress_index_groups_kernel<<<tokens, kIndexDim, 0, stream>>>(
+    launch_compress_index_groups(
+        dim3(tokens), dim3(kIndexDim), 0, stream,
         static_cast<__nv_bfloat16*>(cache.auxiliary_pages[0].data),
         static_cast<const int*>(cache.auxiliary_pages[1].data),
         static_cast<const __nv_bfloat16*>(weights.index_key_norm.data),
@@ -326,11 +333,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                                                  float* partial_denominator,
                                                  float* partial_numerator,
                                                  __nv_bfloat16* output) {
-        static const cudaError_t configured = cudaFuncSetAttribute(
-            selected_attention_batched_kernel<Code>,
-            cudaFuncAttributeMaxDynamicSharedMemorySize, kPrefillSharedBytes);
-        CUDA_CHECK(configured);
-        selected_attention_batched_kernel<Code><<<grid, 128, kPrefillSharedBytes, stream>>>(
+        launch_selected_attention_batched<Code>(
+            grid, dim3(128), kPrefillSharedBytes, stream,
             static_cast<const __nv_bfloat16*>(normalized_query.data), cache.k_pages.data,
             cache.v_pages.data, key_scales, value_scales, indices,
             static_cast<const int*>(cache.block_tables.data), logical_pages,
@@ -362,7 +366,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                                                float* partial_denominator,
                                                float* partial_numerator, int num_splits) {
         const dim3 grid(kQueryHeads / kSplitHeadsPerBlock, tokens, num_splits);
-        selected_attention_split_kernel<Code><<<grid, kSplitHeadsPerBlock * 32, 0, stream>>>(
+        launch_selected_attention_split<Code>(
+            grid, dim3(kSplitHeadsPerBlock * 32), 0, stream,
             static_cast<const __nv_bfloat16*>(normalized_query.data), cache.k_pages.data,
             cache.v_pages.data, key_scales, value_scales, indices,
             static_cast<const int*>(cache.block_tables.data), logical_pages,
@@ -394,8 +399,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                          static_cast<__nv_bfloat16*>(attention.data));
         CUDA_CHECK(cudaGetLastError());
         if (index_control.selected_indices != nullptr) {
-            dense_causal_indices_kernel<<<dim3((kOutputWidth + 255) / 256, tokens), 256, 0,
-                                          stream>>>(
+            launch_dense_causal_indices(
+                dim3((kOutputWidth + 255) / 256, tokens), dim3(256), 0, stream,
                 static_cast<const int*>(cache_positions.data),
                 static_cast<const int*>(valid_columns.data), width,
                 static_cast<int*>(index_control.selected_indices->data));
@@ -428,13 +433,9 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                 (group_extent + kScoreColumns * kScoreTilesPerBlock - 1) /
                 (kScoreColumns * kScoreTilesPerBlock);
             if (tokens > 16 && (batch == 1 || width % kScoreTokens == 0)) {
-                static const cudaError_t tokens_configured = cudaFuncSetAttribute(
-                    score_groups_mma_tokens_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                    kScoreTokensSharedBytes);
-                CUDA_CHECK(tokens_configured);
-                score_groups_mma_tokens_kernel<<<
-                    dim3(score_blocks, (tokens + kScoreTokens - 1) / kScoreTokens), 64,
-                    kScoreTokensSharedBytes, stream>>>(
+                launch_score_groups_mma_tokens(
+                    dim3(score_blocks, (tokens + kScoreTokens - 1) / kScoreTokens), dim3(64),
+                    kScoreTokensSharedBytes, stream,
                     static_cast<const __nv_bfloat16*>(index_query.data),
                     static_cast<const __nv_bfloat16*>(cache.auxiliary_pages[0].data),
                     static_cast<const int*>(cache.block_tables.data), logical_pages,
@@ -443,12 +444,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                     static_cast<const int*>(table_rows.data), width, tokens, group_extent,
                     score_stride, static_cast<float*>(scores.data));
             } else if (tensor_score) {
-                static const cudaError_t score_configured = cudaFuncSetAttribute(
-                    score_groups_mma_kernel, cudaFuncAttributeMaxDynamicSharedMemorySize,
-                    kScoreSharedBytes);
-                CUDA_CHECK(score_configured);
-                score_groups_mma_kernel<<<dim3(score_blocks, tokens), 64,
-                                          kScoreSharedBytes, stream>>>(
+                launch_score_groups_mma(
+                    dim3(score_blocks, tokens), dim3(64), kScoreSharedBytes, stream,
                     static_cast<const __nv_bfloat16*>(index_query.data),
                     static_cast<const __nv_bfloat16*>(cache.auxiliary_pages[0].data),
                     static_cast<const int*>(cache.block_tables.data), logical_pages,
@@ -458,7 +455,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                     score_stride, static_cast<float*>(scores.data));
             } else {
                 const int scalar_blocks = std::min(510, (group_extent + 7) / 8);
-                score_groups_batched_kernel<<<dim3(scalar_blocks, tokens), 256, 0, stream>>>(
+                launch_score_groups_batched(
+                    dim3(scalar_blocks, tokens), dim3(256), 0, stream,
                     static_cast<const __nv_bfloat16*>(index_query.data),
                     static_cast<const __nv_bfloat16*>(cache.auxiliary_pages[0].data),
                     static_cast<const int*>(cache.block_tables.data), logical_pages,
@@ -503,8 +501,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                                             : indices.data)
                     : static_cast<int*>(candidate_indices[stage & 1].data);
                 const int output_stride = output_count;
-                hierarchical_top_groups_kernel<<<dim3(blocks, tokens), kTopkBlockThreads, 0,
-                                                  stream>>>(
+                launch_hierarchical_top_groups(
+                    dim3(blocks, tokens), dim3(kTopkBlockThreads), 0, stream,
                     current_scores, current_indices, current_count, current_stride,
                     next_scores, next_indices, output_stride,
                     static_cast<const int*>(cache_positions.data),
@@ -518,7 +516,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                 ++stage;
             }
             } else {
-                select_top_groups_kernel<<<tokens, 256, 0, stream>>>(
+                launch_select_top_groups(
+                    dim3(tokens), dim3(256), 0, stream,
                     static_cast<const float*>(scores.data),
                     static_cast<const int*>(cache_positions.data), score_stride, group_extent,
                     static_cast<int*>(selected_groups.data));
@@ -526,13 +525,13 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
             CUDA_CHECK(cudaGetLastError());
             if (!hierarchical_selection || persistent_collection_order) {
                 if (persistent_collection_order) {
-                    order_groups_like_persistent_topk_kernel<<<tokens, kTopkBlockThreads, 0,
-                                                               stream>>>(
+                    launch_order_groups_like_persistent_topk(
+                        dim3(tokens), dim3(kTopkBlockThreads), 0, stream,
                         static_cast<int*>(selected_groups.data),
                         static_cast<const int*>(cache_positions.data), group_extent);
                 }
-                expand_indices_batched_kernel<<<dim3((kOutputWidth + 255) / 256, tokens), 256, 0,
-                                                    stream>>>(
+                launch_expand_indices_batched(
+                    dim3((kOutputWidth + 255) / 256, tokens), dim3(256), 0, stream,
                     static_cast<const int*>(selected_groups.data),
                     static_cast<const int*>(cache_positions.data),
                     static_cast<const int*>(valid_columns.data), width,
@@ -562,8 +561,8 @@ void flash_next_qsa(const Tensor& input, const Tensor& cache_positions,
                                  static_cast<float*>(partial_numerator.data),
                                  static_cast<__nv_bfloat16*>(attention.data));
             }
-            reduce_selected_attention_splits_kernel<<<dim3(kQueryHeads, tokens), kHeadDim, 0,
-                                                      stream>>>(
+            launch_reduce_selected_attention_splits(
+                dim3(kQueryHeads, tokens), dim3(kHeadDim), 0, stream,
                 static_cast<const float*>(partial_maximum.data),
                 static_cast<const float*>(partial_denominator.data),
                 static_cast<const float*>(partial_numerator.data),
@@ -593,7 +592,8 @@ void flash_next_qsa_select_indices(const Tensor& indices, const Tensor& selector
         destination.ne[0] != kOutputWidth || destination.ne[1] != batch) {
         throw std::invalid_argument("flash_next_qsa_select_indices: invalid geometry");
     }
-    select_shared_indices_kernel<<<dim3((kOutputWidth + 255) / 256, batch), 256, 0, stream>>>(
+    launch_select_shared_indices(
+        dim3((kOutputWidth + 255) / 256, batch), dim3(256), 0, stream,
         static_cast<const int*>(indices.data), static_cast<const int*>(selectors.data),
         static_cast<int*>(destination.data), width, batch);
     CUDA_CHECK(cudaGetLastError());

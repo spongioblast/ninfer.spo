@@ -1,5 +1,10 @@
 #include "product/media_acquire/acquire.h"
 
+#include "product/media_acquire/url_policy.h"
+#if defined(NINFER_HAVE_WINHTTP)
+#include "product/media_acquire/platform/winhttp_fetch.h"
+#endif
+
 #if defined(NINFER_HAVE_LIBCURL)
 #include <curl/curl.h>
 #ifdef _WIN32
@@ -30,26 +35,6 @@
 
 namespace ninfer::product::media_acquire {
 namespace {
-
-using Clock = std::chrono::steady_clock;
-
-void check_control(const Policy& policy) {
-    if (policy.is_cancelled && policy.is_cancelled()) {
-        throw Error(ErrorKind::Cancelled, "media acquisition was cancelled");
-    }
-    if (policy.deadline != Clock::time_point{} && Clock::now() >= policy.deadline) {
-        throw Error(ErrorKind::DeadlineExceeded, "media acquisition exceeded request deadline");
-    }
-}
-
-long bounded_timeout_ms(const Policy& policy, int configured) {
-    if (policy.deadline == Clock::time_point{}) { return configured; }
-    check_control(policy);
-    const auto remaining =
-        std::chrono::duration_cast<std::chrono::milliseconds>(policy.deadline - Clock::now())
-            .count();
-    return std::min<long>(configured, std::max<std::int64_t>(1, remaining));
-}
 
 std::vector<std::uint8_t> decode_base64(std::string_view text) {
     static constexpr std::array<std::int8_t, 256> table = [] {
@@ -92,10 +77,7 @@ std::vector<std::uint8_t> decode_base64(std::string_view text) {
 
 #if defined(NINFER_HAVE_LIBCURL)
 bool private_ipv4(std::uint32_t address) {
-    const std::uint32_t a = ntohl(address);
-    return (a >> 24U) == 0 || (a >> 24U) == 10 || (a >> 24U) == 127 || (a >> 16U) == 0xa9fe ||
-           (a >> 20U) == 0xac1 || (a >> 16U) == 0xc0a8 || (a >> 22U) == 0x0191 ||
-           (a >> 17U) == 0x6309 || (a >> 24U) >= 224;
+    return ipv4_address_disallowed(ntohl(address));
 }
 
 bool private_address(const sockaddr* address) {
@@ -104,16 +86,7 @@ bool private_address(const sockaddr* address) {
     }
     if (address->sa_family != AF_INET6) { return true; }
     const in6_addr& a = reinterpret_cast<const sockaddr_in6*>(address)->sin6_addr;
-    if (IN6_IS_ADDR_UNSPECIFIED(&a) || IN6_IS_ADDR_LOOPBACK(&a) || IN6_IS_ADDR_LINKLOCAL(&a) ||
-        IN6_IS_ADDR_MULTICAST(&a) || (a.s6_addr[0] & 0xfeU) == 0xfcU) {
-        return true;
-    }
-    if (IN6_IS_ADDR_V4MAPPED(&a)) {
-        std::uint32_t v4 = 0;
-        std::memcpy(&v4, &a.s6_addr[12], sizeof(v4));
-        return private_ipv4(v4);
-    }
-    return false;
+    return ipv6_address_disallowed(std::span<const std::uint8_t, 16>{a.s6_addr, 16});
 }
 
 struct UrlParts {
@@ -342,12 +315,16 @@ std::vector<std::uint8_t> acquire_bytes(const Source& source, const Policy& poli
     if (source.value.empty()) { throw std::invalid_argument("media source is empty"); }
 
     if (source.kind == SourceKind::Url) {
-#if !defined(NINFER_HAVE_LIBCURL)
+#if !defined(NINFER_HAVE_LIBCURL) && !defined(NINFER_HAVE_WINHTTP)
         (void)source;
         throw Error(ErrorKind::RemoteUnavailable,
                     "remote media URLs are not supported in this build");
-#else
+#elif defined(NINFER_HAVE_LIBCURL)
         std::vector<std::uint8_t> bytes = fetch_url(source.value, policy);
+#else
+        std::vector<std::uint8_t> bytes = fetch_url_winhttp(source.value, policy);
+#endif
+#if defined(NINFER_HAVE_LIBCURL) || defined(NINFER_HAVE_WINHTTP)
         if (bytes.empty()) { throw std::invalid_argument("media source contains no data"); }
         return bytes;
 #endif

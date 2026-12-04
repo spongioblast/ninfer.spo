@@ -1,6 +1,6 @@
 # CLI
 
-`ninfer-spo` runs one request against one V3 `.ninfer` artifact. `scripts/build.cmd dev` writes it to `build-spo-dev/apps`. Flags that also exist on the server are in `docs/configuration.md`. The artifact is one of the two in the [README](../README.md): Qwen3.8 Flash-Next, or Gemma 4 for a voice-shaped run. `<artifact>` below means that file.
+`ninfer-spo run` runs one request against one V3 `.ninfer` artifact, and so does `ninfer-spo` when the first argument is the artifact path. `scripts/build.cmd dev` writes it to `build-spo-dev/apps`. Flags that also exist on the server are in `docs/configuration.md`. The artifact is one of the two in the [README](../README.md): Qwen3.8 Flash-Next, or Gemma 4 for a voice-shaped run. `<artifact>` below means that file.
 
 ## Text input
 
@@ -230,7 +230,7 @@ Only one speculative backend can be enabled per engine. DFlash accepts one to fi
 
 ## Common options
 
-Flags and defaults are in `docs/configuration.md`. The CLI context and KV defaults are 2048, and its prefill chunk default is 1024. `ninfer-spo --help` prints the same contract.
+Flags and defaults are in `docs/configuration.md`. The CLI context and KV defaults are 2048, and its prefill chunk default is 1024. `ninfer-spo run --help` prints the same contract. `ninfer-spo --help` lists `run`, `serve`, and `perplexity`.
 
 When a sampling flag is omitted, the engine uses the loaded architecture and the rendered thinking mode. Flash-Next and Qwen3.5 use temperature 1.0, top-p 0.95, and top-k 20 while thinking, and temperature 0.7, top-p 0.80, top-k 20, and presence penalty 1.5 when thinking is off. Qwen3.5 MoE also uses presence penalty 1.5 while thinking. Gemma 4 uses temperature 1.0, top-k 20, and top-p 0.95. Frequency penalty is 0.
 

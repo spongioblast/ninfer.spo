@@ -7,6 +7,9 @@ add_test(NAME ninfer_public_api_test COMMAND ninfer_public_api_test)
 ninfer_add_test(ninfer_device_test       SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_device.cpp"
   LIBRARIES ninfer_core)
 
+ninfer_add_test(ninfer_cuda_error_test SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_cuda_error.cpp"
+  LIBRARIES ninfer_core)
+
 ninfer_add_test(ninfer_precise_sleep_test SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_precise_sleep.cpp"
   LIBRARIES ninfer_core)
 

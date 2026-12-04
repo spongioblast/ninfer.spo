@@ -1,3 +1,4 @@
+#include "cli_main.h"
 #include "core/console_output.h"
 #include "options.h"
 #include "product/host_options.h"
@@ -234,7 +235,7 @@ void print_generation_summary(const ninfer::GenerationResult& result,
 
 } // namespace
 
-int main(int argc, char** argv) {
+int ninfer::cli::run_cli_main(int argc, char** argv) {
     ninfer::cli::Options cli;
     try {
         cli = ninfer::cli::parse_options(argc, argv);

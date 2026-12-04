@@ -1,4 +1,4 @@
-"""Cancellation probe for a running ninfer-spo-serve.
+"""Cancellation probe for a running ninfer-spo serve.
 
   python cancel_probe.py --request-log reqlog.jsonl --out cancel.jsonl
 

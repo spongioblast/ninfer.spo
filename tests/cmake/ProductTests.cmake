@@ -1,6 +1,10 @@
-ninfer_add_test(ninfer_media_decode_test
+ninfer_add_test(ninfer_media_decode_test NEEDS_SOURCE_DIR
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_media_decode.cpp"
   LIBRARIES ninfer_media_decode)
+
+ninfer_add_test(ninfer_media_acquire_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_media_acquire.cpp"
+  LIBRARIES ninfer_media_acquire)
 
 ninfer_add_test(ninfer_prompt_input_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_prompt_input.cpp"
@@ -42,6 +46,10 @@ ninfer_add_test(ninfer_anthropic_schema_test
 
 ninfer_add_test(ninfer_serve_options_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_serve_options.cpp"
+  LIBRARIES ninfer_serve)
+
+ninfer_add_test(ninfer_serve_capability_warnings_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_capability_warnings.cpp"
   LIBRARIES ninfer_serve)
 
 ninfer_add_test(ninfer_request_log_test

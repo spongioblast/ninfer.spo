@@ -1,7 +1,7 @@
 # Build system
 
 NInfer builds from its source tree with CMake 3.28+ and C++/CUDA 20.
-The supported architecture is `sm_120a`; CUDA 13.1 is the validated development toolkit.
+The supported architecture is SASS for `sm_120a` (`CMAKE_CUDA_ARCHITECTURES=120a-real`, no PTX). CUDA 13.1 is the validated development toolkit.
 Product commands and prerequisites are in the
 [README](../../README.md#quick-start); test and measurement workflows live in
 [tests](../../tests/README.md) and [benchmarks](../../bench/README.md).
@@ -18,16 +18,20 @@ The default configuration is Release. Ninja links and archives share the single-
 | `NINFER_BUILD_APPS` | ON | CLI, HTTP server and perplexity evaluator |
 | `BUILD_TESTING` | OFF | C++ tests and registered Python interoperability tests |
 | `NINFER_BUILD_BENCHMARKS` | OFF | Op, model, Engine and context-cost benchmarks |
+| `NINFER_CUDA_LINEINFO` | OFF | `-lineinfo` in every CUDA translation unit |
 
 Apps or tests enable the internal product support components: media acquisition, prompt input,
-logging and serving. This is one derived condition, not a separate user option. FFmpeg belongs
-to model media decoding and remains required when apps are disabled. Curl and spdlog are needed
-only for product support. A Python 3 interpreter is found when tests are configured. The larger Python
+logging and serving. This is one derived condition, not a separate user option. Windows still
+images use WIC. `NINFER_ENABLE_VIDEO` links FFmpeg for video and defaults on when those libraries
+are present; Linux still images always link FFmpeg. Windows remote media uses WinHTTP when libcurl
+is absent. Linux requires libcurl. spdlog is needed only for product support. A Python 3 interpreter
+is found when tests are configured. The larger Python
 pytest suites and conversion/evaluation scripts run separately from CMake and CTest.
 
 CUDA 13.1 and Python 3.11 describe the maintained environment, not configuration version gates.
-CMake also discovers FFmpeg without imposing library version floors. Actual language/API support
-is exercised by compilation and tests. The libcurl 7.85 minimum has a concrete API basis:
+CMake discovers FFmpeg when `NINFER_ENABLE_VIDEO` is on, without a library version floor. Linux
+image decoding still requires it. Actual language/API support is exercised by compilation and
+tests. The libcurl 7.85 minimum applies when libcurl is the remote-media backend:
 media acquisition uses `CURLOPT_PROTOCOLS_STR` and `CURLOPT_REDIR_PROTOCOLS_STR`, introduced in
 [that release](https://curl.se/libcurl/c/CURLOPT_PROTOCOLS_STR.html).
 
@@ -66,10 +70,11 @@ package export or configure-time dependency download.
 
 ## Targets and dependencies
 
-`cmake/Dependencies.cmake` discovers system CUDA, Threads, FFmpeg and conditional curl, and
+`cmake/Dependencies.cmake` discovers system CUDA, Threads, optional FFmpeg, and conditional curl.
+Windows remote media links WinHTTP when libcurl is absent. It also
 exposes the repository-pinned JSON/HTTP headers and conditional spdlog library. External include
 requirements follow their consuming targets. `cmake/NinferTargets.cmake` provides private
-project includes and the two CUDA archive policies.
+project includes and the CUDA archive policy.
 
 `src/CMakeLists.txt` explicitly enters the component directories. Each component's
 `CMakeLists.txt` owns its targets, dependency visibility and compile properties:
@@ -80,7 +85,7 @@ project includes and the two CUDA archive policies.
 | `artifact/` | `ninfer_artifact` |
 | `text/` | `ninfer_text`, including bundled utf8proc C source |
 | `media/` | `ninfer_media_decode` |
-| `ops/` | `ninfer_ops`, `ninfer_nvfp4_non_rdc` |
+| `ops/` | `ninfer_ops` |
 | `models/` | `ninfer_model_loading`, `ninfer_model_runtime` |
 | `runtime/` | `ninfer_runtime_support`, `ninfer_engine` and its `ninfer::engine` alias |
 | `product/` | media acquisition, prompt input and logging libraries |
@@ -114,18 +119,23 @@ dispatch remain in C++; CMake only selects translation units.
 
 ## CUDA compilation boundaries
 
-`ninfer_core` and `ninfer_ops` enable separable compilation (RDC) and resolve device symbols in
-the static archive build. Keep this device-link boundary explicit.
+CUDA compilation is not relocatable. `ninfer_cuda_archive` sets `CUDA_SEPARABLE_COMPILATION`
+and `CUDA_RESOLVE_DEVICE_SYMBOLS` off for `ninfer_core` and `ninfer_ops`. A `__global__` kernel
+is launched from the translation unit that defines it, so device code is not linked across
+objects.
 
-`ninfer_nvfp4_non_rdc` disables separable compilation and device-symbol resolution. It contains
-the warp-specialized Linear, LinearSwiGLU and causal-attention NVFP4 sources that depend on
-`setmaxnreg` register transfer. Their owning family manifests register these sources into the
-non-RDC target; host launchers connect them to the normal Ops. All three CUDA archive targets
-retain `-lineinfo`.
+`CMAKE_CUDA_ARCHITECTURES` is `120a-real`: SASS for `sm_120a`, with no embedded `compute_120a`
+PTX. Release CUDA compilation passes `--compress-mode=size`. `-lineinfo` is added only when
+`NINFER_CUDA_LINEINFO` is ON. Those flags are global, so tests and benchmarks follow the same
+payload policy.
 
-Source-list maintenance must preserve language, architecture, RDC mode, device-link ownership
-and numerical compiler options. Splitting a manifest does not reduce kernel instantiation work
-or justify combining shape translation units or enabling unity builds.
+Warp-specialized NVFP4 kernels use `setmaxnreg` to move registers between warpgroups. That
+contract holds because those sources compile with the same non-relocatable policy as the rest
+of `ninfer_ops`. Family manifests register them on `ninfer_ops`.
+
+Source-list maintenance must preserve language, architecture, and numerical compiler options.
+Splitting a manifest does not reduce kernel instantiation work or justify combining shape
+translation units or enabling unity builds.
 
 ## Consumers and verification
 

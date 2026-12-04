@@ -6,5 +6,4 @@ function(ninfer_add_op_bench name)
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/ops)
   target_link_libraries(${name} PRIVATE ninfer_ops)
-  target_compile_options(${name} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:-lineinfo>)
 endfunction()

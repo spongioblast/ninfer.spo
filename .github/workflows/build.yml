@@ -18,29 +18,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: FFmpeg
+      - name: Repo health
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # BtbN replaces the point release behind "latest" (9.0 became 9.1), so take the newest 9.x.
-          $names = gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest --jq ".assets[].name"
-          $name = $names | Where-Object { $_ -match '^ffmpeg-n9\.\d+-latest-win64-lgpl-shared-9\.\d+\.zip$' } |
-            Sort-Object { [version]($_ -replace '^ffmpeg-n(9\.\d+)-.*$', '$1') } | Select-Object -Last 1
-          if (-not $name) { throw "no FFmpeg 9.x win64 lgpl shared build in BtbN's latest release" }
-          Write-Host $name
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$name"
-          $zip = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
-          Invoke-WebRequest -Uri $url -OutFile $zip
-          $stage = Join-Path $env:RUNNER_TEMP "ffmpeg-src"
-          Expand-Archive -Path $zip -DestinationPath $stage
-          $inner = Get-ChildItem $stage -Directory | Select-Object -First 1
-          if (-not $inner) { throw "FFmpeg archive had no directory" }
-          Move-Item $inner.FullName (Join-Path $env:GITHUB_WORKSPACE "ffmpeg")
-          foreach ($name in @("avcodec","avformat","avutil","swscale","swresample")) {
-            $dll = Get-ChildItem (Join-Path $env:GITHUB_WORKSPACE "ffmpeg\bin") -Filter "$name-*.dll"
-            if (-not $dll) { throw "missing $name DLL" }
-          }
+        run: python tools/repo_health/health.py all
 
       - name: CUDA 13.3
         shell: pwsh
@@ -80,9 +60,18 @@ jobs:
           set "CUDA_PATH=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3"
           set "PATH=%CUDA_PATH%\bin;%PATH%"
           nvcc --version || exit /b 1
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120a -DNINFER_BUILD_APPS=ON || exit /b 1
-          cmake --build build || exit /b 1
-          for %%D in (avcodec avformat avutil swscale swresample) do xcopy /y /q "ffmpeg\bin\%%D-*.dll" "build\apps\" >nul || exit /b 1
+          rem Images decode through Windows Imaging Component; video needs FFmpeg and stays out of releases.
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120a-real -DNINFER_BUILD_APPS=ON -DNINFER_ENABLE_VIDEO=OFF -DBUILD_TESTING=ON || exit /b 1
+          cmake --build build --target ninfer-spo ninfer_cpu_tests || exit /b 1
+          build\apps\ninfer-spo.exe --version || exit /b 1
+
+      # The runner has no GPU: run the tests labelled cpu (tests/cmake/CpuTests.cmake).
+      - name: CPU tests
+        shell: cmd
+        run: |
+          python -m pip install --quiet jinja2 jsonschema || exit /b 1
+          set "PATH=C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3\bin;%PATH%"
+          ctest --test-dir build -L cpu --output-on-failure || exit /b 1
 
       # Pushes to main only compile. A vX.Y.Z tag publishes, with CHANGELOG.md's "## X.Y.Z" section as the text.
       - name: Publish
@@ -93,6 +82,11 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $version = $tag.Substring(1)
+          $env:PATH = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.3\bin;$env:PATH"
+          $stamped = & build/apps/ninfer-spo.exe --version
+          if ($stamped -notmatch "^ninfer-spo $([regex]::Escape($version)) ") {
+            throw "tag $tag does not match the CMake project version ($stamped)"
+          }
           $section = @()
           $inside = $false
           foreach ($line in Get-Content CHANGELOG.md -Encoding utf8) {
@@ -105,16 +99,8 @@ jobs:
           }
           $body = ($section -join "`n").Trim()
           if (-not $body) { throw "CHANGELOG.md has no '## $version' section" }
-          $dlls = Get-ChildItem build/apps -File | Where-Object {
-            $_.Name -match '^(avcodec|avformat|avutil|swscale|swresample)-.+\.dll$'
-          }
-          if ($dlls.Count -ne 5) { throw "expected 5 FFmpeg DLLs, found $($dlls.Count)" }
-          $files = @(
-            "build/apps/ninfer-spo.exe",
-            "build/apps/ninfer-spo-serve.exe",
-            "build/apps/ninfer-spo-perplexity.exe"
-          ) + @($dlls.FullName)
-          $build = "Windows build of ``$env:GITHUB_SHA`` (``sm_120a``): ``ninfer-spo.exe``, ``ninfer-spo-serve.exe``, and ``ninfer-spo-perplexity.exe``, with the FFmpeg DLLs next to them. The runner has no GPU, so the build is compiled, not tested."
+          $files = @("build/apps/ninfer-spo.exe")
+          $build = "Windows build of ``$env:GITHUB_SHA`` (``sm_120a`` SASS): one ``ninfer-spo.exe`` with the ``serve``, ``run``, and ``perplexity`` subcommands. It needs the CUDA 13 cuBLAS DLL on PATH and no other DLLs; video input needs a build with FFmpeg. The runner has no GPU, so only the CPU tests ran."
           $notes = Join-Path $env:RUNNER_TEMP "notes.md"
           Set-Content -Path $notes -Value "$body`n`n---`n`n$build" -Encoding utf8
           gh release create $tag --repo $env:GITHUB_REPOSITORY --verify-tag --title "ninfer.spo $version" --notes-file $notes @files

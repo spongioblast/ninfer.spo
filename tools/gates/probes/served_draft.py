@@ -2,7 +2,7 @@
 
   python served_draft.py --build ..\\build-spo-dev --out draft_served.jsonl
 
-Pi samples, so a greedy bench is not the serving decision. This restarts ninfer-spo-serve
+Pi samples, so a greedy bench is not the serving decision. This restarts ninfer-spo serve
 for each arm and measures decode tokens/s from the response timings at temperature 0.6.
 The order is A B B A for every pair. Pairs are draft-tokens 4 against auto, and
 --lm-head-draft against the default, at 4 drafts. A setting is better only when every

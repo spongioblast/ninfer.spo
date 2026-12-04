@@ -11,6 +11,6 @@ target_sources(ninfer_ops PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/shapes/gemma4_n5376.cu"
 )
 
-target_sources(ninfer_nvfp4_non_rdc PRIVATE
+target_sources(ninfer_ops PRIVATE
   "${CMAKE_CURRENT_LIST_DIR}/nvfp4_a4_tma.cu"
 )

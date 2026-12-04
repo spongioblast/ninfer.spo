@@ -1,4 +1,4 @@
-// Non-RDC ownership for the warp-specialized NVFP4 causal prompt kernel.
+// Host launch for the warp-specialized NVFP4 causal prompt kernel.
 #include "ops/softmax_attention/dense/causal_cache/prompt_nvfp4_non_rdc_launch.h"
 
 #include "core/device.h"

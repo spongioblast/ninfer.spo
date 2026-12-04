@@ -1,10 +1,11 @@
-"""Restart ninfer-spo-serve through scripts/serve.cmd and wait until it answers.
+"""Restart ninfer-spo serve through scripts/serve.cmd and wait until it answers.
 
   python serve_ctl.py restart --build ..\\build-spo-dev --log reqlog_x.jsonl [-- extra serve flags]
   python serve_ctl.py stop
 
-The port is NINFER_PORT (default 8013). Only the ninfer-spo-serve.exe listening on that port is stopped;
-if another program owns the port, stop refuses.
+The port is NINFER_PORT (default 8013). Only the ninfer-spo.exe listening on that port is stopped.
+run and perplexity share that image name and are left alone because they are not the listener.
+If another program owns the port, stop refuses.
 The request log and console go to NINFER_GATE_OUT (default <workspace>/tmp/ninfer).
 """
 import argparse
@@ -19,7 +20,7 @@ import urllib.request
 REPO = pathlib.Path(__file__).resolve().parents[3]
 OUT = pathlib.Path(os.environ.get("NINFER_GATE_OUT", REPO.parents[1] / "tmp" / "ninfer"))
 PORT = int(os.environ.get("NINFER_PORT", "8013"))
-IMAGE = "ninfer-spo-serve.exe"
+IMAGE = "ninfer-spo.exe"
 
 
 def listener_pid():

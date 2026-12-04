@@ -436,4 +436,49 @@ __global__ void order_groups_like_persistent_topk_kernel(int* selected_groups,
     }
 }
 
+void launch_select_shared_indices(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                                  const int* input, const int* selectors, int* output, int width,
+                                  int batch) {
+    select_shared_indices_kernel<<<grid, block, shared, stream>>>(input, selectors, output, width,
+                                                                  batch);
+}
+
+void launch_select_top_groups(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                              const float* scores, const int* cache_positions, int score_stride,
+                              int group_extent, int* selected) {
+    select_top_groups_kernel<<<grid, block, shared, stream>>>(scores, cache_positions, score_stride,
+                                                              group_extent, selected);
+}
+
+void launch_hierarchical_top_groups(
+    dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream, const float* input_scores,
+    const int* input_indices, int input_count, int input_stride, float* output_scores,
+    int* output_indices, int output_stride, const int* cache_positions, const int* valid_columns,
+    int width, int reduction_level, bool expand_final) {
+    hierarchical_top_groups_kernel<<<grid, block, shared, stream>>>(
+        input_scores, input_indices, input_count, input_stride, output_scores, output_indices,
+        output_stride, cache_positions, valid_columns, width, reduction_level, expand_final);
+}
+
+void launch_expand_indices_batched(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                                   const int* selected_groups, const int* cache_positions,
+                                   const int* valid_columns, int width, int* output) {
+    expand_indices_batched_kernel<<<grid, block, shared, stream>>>(
+        selected_groups, cache_positions, valid_columns, width, output);
+}
+
+void launch_dense_causal_indices(dim3 grid, dim3 block, std::size_t shared, cudaStream_t stream,
+                                 const int* cache_positions, const int* valid_columns, int width,
+                                 int* output) {
+    dense_causal_indices_kernel<<<grid, block, shared, stream>>>(cache_positions, valid_columns,
+                                                                 width, output);
+}
+
+void launch_order_groups_like_persistent_topk(dim3 grid, dim3 block, std::size_t shared,
+                                              cudaStream_t stream, int* selected_groups,
+                                              const int* cache_positions, int group_extent) {
+    order_groups_like_persistent_topk_kernel<<<grid, block, shared, stream>>>(
+        selected_groups, cache_positions, group_extent);
+}
+
 } // namespace ninfer::ops::flash_next_qsa_detail

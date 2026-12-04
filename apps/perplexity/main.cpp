@@ -1,5 +1,6 @@
 #include "core/console_output.h"
 #include "corpus.h"
+#include "perplexity_main.h"
 #include "evaluation.h"
 
 #include "ninfer/engine.h"
@@ -56,8 +57,8 @@ struct Options {
     ninfer::product::LogLevel log_level = ninfer::product::LogLevel::Info;
 };
 
-std::string usage_text() {
-    return "usage: ninfer-spo-perplexity <model.ninfer> "
+std::string usage_text(const char* argv0) {
+    return std::string("usage: ") + argv0 + " <model.ninfer> "
            "(--corpus <manifest.json> [--quick] | --text <utf8-file>)\n"
            "       [--context N] [--stride N] [--device N]\n"
            "       [--kv-dtype bf16|int8|fp8|nvfp4|k8v4] [--output <directory>]\n"
@@ -491,24 +492,24 @@ int run(const Options& options, const std::shared_ptr<spdlog::logger>& logger,
 
 } // namespace
 
-int main(int argc, char** argv) {
+int ninfer::perplexity::run_perplexity_main(int argc, char** argv) {
     Options options;
     try {
         options = parse_options(argc, argv);
     } catch (const std::exception& error) {
-        std::cerr << "ninfer-spo-perplexity: " << error.what() << '\n';
-        std::cerr << usage_text();
+        std::cerr << argv[0] << ": " << error.what() << '\n';
+        std::cerr << usage_text(argv[0]);
         return 1;
     }
     if (options.help_requested) {
-        std::cout << usage_text();
+        std::cout << usage_text(argv[0]);
         return 0;
     }
     const ninfer::ConsoleOutputCodePage console_code_page;
     ninfer::HostResidencyOptions host_residency;
     ninfer::product::apply_host_tuning(host_residency, options.device);
     ninfer::product::LoggingRuntime logging(
-        {.logger_name  = "ninfer-spo-perplexity",
+        {.logger_name  = "ninfer-spo",
          .level        = options.log_level,
          .presentation = ninfer::product::LogPresentation::Tool});
     const std::shared_ptr<spdlog::logger> logger = logging.logger();

@@ -360,10 +360,10 @@ Enforce the boundary in code and build ownership:
 
 The owning family registers its implementation in `src/ops/<family>/sources.cmake`; Linear
 delegates to one explicit manifest per numeric format. A family manifest includes its wrappers
-even when they live in the horizontal `wrapper/` directory. Ordinary sources contribute to
-`ninfer_ops`; the three NVFP4 sources requiring non-RDC compilation contribute to
-`ninfer_nvfp4_non_rdc` from their owning manifests. Shape files retain their `.cpp` or `.cu`
-language and separate translation units. See [Build system](build-system.md) for the target policy.
+even when they live in the horizontal `wrapper/` directory. Every source contributes to
+`ninfer_ops`, including the warp-specialized NVFP4 files. Shape files retain their `.cpp` or
+`.cu` language and separate translation units. See [Build system](build-system.md) for the
+target policy.
 
 ## 6. Qualification
 

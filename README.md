@@ -2,7 +2,7 @@
 
 A fast low latency Windows and Linux CUDA inference engine for Qwen3.8 Flash-Next, Qwen3.5, and Gemma 4 31B on Blackwell (`sm_120`, RTX 6000 MaxQ and others). One process, one GPU, one resident model. The artifact is a V3 `.ninfer` file. The namespace stays `ninfer`.
 
-The binaries are `ninfer-spo`, `ninfer-spo-serve`, and `ninfer-spo-perplexity`. They speak the local CLI and OpenAI- and Anthropic-compatible HTTP. Build with `scripts/build.cmd` on Windows or `scripts/build.sh` on Linux. GitHub Actions also builds the Windows release on each push to `main` and publishes it as a GitHub release tagged `windows-<short sha>`, with the three programs and the FFmpeg DLLs. The steps, the CUDA architecture, and FFmpeg are in `docs/building.md`. Flags and `NINFER_*` switches are in `docs/configuration.md`.
+The binary is `ninfer-spo`. `run` is one request, and a first argument that is not a command is that same request. `serve` is the HTTP server. `perplexity` scores a corpus. It speaks the local CLI and OpenAI- and Anthropic-compatible HTTP. Build with `scripts/build.cmd` on Windows or `scripts/build.sh` on Linux. GitHub Actions also builds the Windows release on each push to `main` and publishes it as a GitHub release tagged `windows-<short sha>`, with `ninfer-spo.exe`. Windows still images use the system image codecs, and video is optional FFmpeg. The steps, the CUDA architecture, and that option are in `docs/building.md`. Flags and `NINFER_*` switches are in `docs/configuration.md`.
 
 The architectures the registry accepts are `Qwen3_5ForCausalLM`, `Qwen3_5MoeForCausalLM`, `Qwen3_8FlashNextForCausalLM`, and `Gemma4ForCausalLM` (`src/models/registry.h`). Gemma 4 31B-it is the ported size: text, the MTP assistant, and the vision tower.
 
@@ -119,7 +119,7 @@ What you need:
 Run the server directly rather than through `scripts/serve.cmd`, which asks for 262k context, vision, and 16 state slots:
 
 ```
-ninfer-spo-serve qwen3_8_flash_next_125b_a6b_nvfp4_fp8proj_nvfp4mtp.ninfer \
+ninfer-spo serve qwen3_8_flash_next_125b_a6b_nvfp4_fp8proj_nvfp4mtp.ninfer \
     --port 8003 --model-id Qwen/Qwen3.8-Flash-Next \
     --max-context 32768 --kv-capacity 32768 --kv-dtype bf16 --max-concurrency 1 \
     --spec mtp --draft-tokens 3 --expert-vram-gib 19
@@ -146,7 +146,7 @@ Expect about 15–19 tok/s and a first token in up to a second, against 240–29
 Convert `gemma4_31b_fp8` with `--components text,vision,mtp` and `--override gemma4_fp8_a8` (`docs/weight-conversion.md`). That artifact has the FP8 A8 text trunk, one FP8 vocabulary table, the MTP assistant, and the vision tower. The text-only FP8 artifact has no vision. The NVFP4 recipes missed the quality gate.
 
 ```
-ninfer-spo-serve <artifact> --port 8080 --model-id local --max-context 16384 --kv-dtype bf16 \
+ninfer-spo serve <artifact> --port 8080 --model-id local --max-context 16384 --kv-dtype bf16 \
     --spec mtp --draft-tokens 4 --vision --no-thinking \
     --device-state-slots 4 --host-context-mib 8192
 ```
