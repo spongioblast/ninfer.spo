@@ -9,7 +9,7 @@
 - A failed keep-awake burst logs one line and stops keep-awake until the next request, instead of failing every later request. A CUDA error that kills the context still stops the engine.
 - The server warns once per flag that the loaded model family ignores (`--stream-tool-calls`, `--rewrite-tail`, the keep-awake flags), for example `warning: --rewrite-tail has no effect for gemma4; ignored`.
 - The unused `kimi_delta_attention` op is gone. Five files near the size cap were split.
-- CI runs `tools/repo_health/health.py all` and the 53 tests that pass without a GPU (`ctest -L cpu`, listed in `tests/cmake/CpuTests.cmake`). A release tag must match the CMake project version.
+- CI runs `tools/repo_health/health.py all` and the 52 tests that pass without a GPU (`ctest -L cpu`, listed in `tests/cmake/CpuTests.cmake`). A release tag must match the CMake project version.
 
 ## 0.1.0
 

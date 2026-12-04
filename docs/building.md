@@ -20,7 +20,7 @@ The compiler database is written into the build directory (`CMAKE_EXPORT_COMPILE
 
 ## GitHub
 
-`.github/workflows/build.yml` runs on each push to `main` and on `v*` tags. It runs `tools/repo_health/health.py all`, installs CUDA 13.3, and configures the same way as `scripts/build.cmd release`, with `NINFER_ENABLE_VIDEO=OFF` so the release needs no FFmpeg DLLs. The runner has no GPU, so it builds `ninfer-spo` plus the `ninfer_cpu_tests` target and runs `ctest -L cpu` (the list is `tests/cmake/CpuTests.cmake`; a new test that passes with `CUDA_VISIBLE_DEVICES=-1` belongs there). A `vX.Y.Z` tag also publishes the release `vX.Y.Z` with `ninfer-spo.exe`; the tag must match the `project()` version in `CMakeLists.txt`, and the notes come from the `## X.Y.Z` section of `CHANGELOG.md`. Still images use WIC. Remote image URLs use WinHTTP. Video input needs a build configured with FFmpeg.
+`.github/workflows/build.yml` runs on each push to `main` and on `v*` tags. It runs `tools/repo_health/health.py all`, installs CUDA 13.3, and configures the same way as `scripts/build.cmd release`, with `NINFER_ENABLE_VIDEO=OFF` so the release needs no FFmpeg DLLs. The runner has no GPU, so it builds `ninfer-spo` plus the `ninfer_cpu_tests` target and runs `ctest -L cpu` (the list is `tests/cmake/CpuTests.cmake`; a new test belongs there when it passes with `CUDA_VISIBLE_DEVICES=-1` and makes no CUDA call, because the runner has no NVIDIA driver). A `vX.Y.Z` tag also publishes the release `vX.Y.Z` with `ninfer-spo.exe`; the tag must match the `project()` version in `CMakeLists.txt`, and the notes come from the `## X.Y.Z` section of `CHANGELOG.md`. Still images use WIC. Remote image URLs use WinHTTP. Video input needs a build configured with FFmpeg.
 
 ## Linux
 

@@ -1,5 +1,7 @@
 # Tests that pass without a CUDA device (checked with CUDA_VISIBLE_DEVICES=-1). CI has no GPU and
 # runs only these: `cmake --build build --target ninfer_cpu_tests`, then `ctest -L cpu`.
+# The CI runner also has no NVIDIA driver, where a test that touches CUDA aborts instead of
+# skipping (ninfer_qwen3_5_frontend_test does), so such tests stay off this list.
 # The oracle entries run Python against another test's executable and need jinja2 and jsonschema.
 set(NINFER_CPU_TESTS
   ninfer_anthropic_schema_test
@@ -35,7 +37,6 @@ set(NINFER_CPU_TESTS
   ninfer_pretty_logging_test
   ninfer_prompt_input_test
   ninfer_public_api_test
-  ninfer_qwen3_5_frontend_test
   ninfer_qwen3_5_loading_test
   ninfer_qwen3_5_runtime_mechanisms_test
   ninfer_qwen3_5_state_image_layout_test

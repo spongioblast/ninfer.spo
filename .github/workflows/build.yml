@@ -62,7 +62,9 @@ jobs:
           set "PATH=%CUDA_PATH%\bin;%CUDA_PATH%\bin\x64;%PATH%"
           nvcc --version || exit /b 1
           rem Images decode through Windows Imaging Component; video needs FFmpeg and stays out of releases.
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120a-real -DNINFER_BUILD_APPS=ON -DNINFER_ENABLE_VIDEO=OFF -DBUILD_TESTING=ON || exit /b 1
+          rem The test oracles must run on the Python that the CPU tests step installs packages into.
+          for /f "delims=" %%P in ('python -c "import sys; print(sys.executable)"') do set "PY=%%P"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=120a-real -DNINFER_BUILD_APPS=ON -DNINFER_ENABLE_VIDEO=OFF -DBUILD_TESTING=ON "-DPython3_EXECUTABLE=%PY%" || exit /b 1
           cmake --build build --target ninfer-spo ninfer_cpu_tests || exit /b 1
           build\apps\ninfer-spo.exe --version || exit /b 1
 
