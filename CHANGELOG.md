@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0
+
 - One executable: `ninfer-spo serve`, `ninfer-spo perplexity`, and `ninfer-spo run` replace `ninfer-spo-serve.exe` and `ninfer-spo-perplexity.exe`. A first argument that is not a command is still the artifact for one request. `ninfer-spo --version` prints the version and git short sha, and the server logs it at startup. `scripts/serve.cmd` and `scripts/serve.sh` start `ninfer-spo serve`.
 - The Windows release is one 32 MB `ninfer-spo.exe` instead of three 260 MB executables and five FFmpeg DLLs (895 MB). CUDA code is compiled without separable compilation (the only cross-file launches, in Flash-Next QSA, moved into their kernels' files), as `sm_120a` SASS without PTX, without `-lineinfo` (`NINFER_CUDA_LINEINFO=ON` adds it), and compressed for size. Flash-Next and Gemma 4 greedy replies are identical to 0.1.0 on 12 of 12 prompts each, at the same speed. The dev build directory went from 46 GB to 2.6 GB.
 - Windows decodes still images with the Windows Imaging Component; binary PPM and PGM are read by ninfer on every platform. FFmpeg is only for video (`NINFER_ENABLE_VIDEO`, on when FFmpeg is found). A build without it answers a video request with HTTP 400. Releases are built without video.

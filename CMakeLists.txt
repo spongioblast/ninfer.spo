@@ -12,7 +12,7 @@ if(NOT CMAKE_CUDA_ARCHITECTURES STREQUAL "120a-real")
     "'${CMAKE_CUDA_ARCHITECTURES}'")
 endif()
 
-project(ninfer.spo VERSION 0.1.0 LANGUAGES C CXX CUDA)
+project(ninfer.spo VERSION 0.2.0 LANGUAGES C CXX CUDA)
 
 # --- Global settings ---------------------------------------------------------
 option(NINFER_BUILD_APPS "Build the ninfer-spo executable" ON)
