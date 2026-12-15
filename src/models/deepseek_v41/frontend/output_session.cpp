@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace ninfer::models::deepseek_v41 {
 namespace {
@@ -308,7 +309,23 @@ std::optional<ConstraintObservation> OutputSession::constraint_observation() con
 
 std::uint32_t OutputSession::grammar_masks(std::span<const TokenId> drafts, std::span<std::uint32_t> words) {
     if (!setup_.grammar) { throw std::logic_error("grammar masks require a constrained session"); }
-    return setup_.grammar->masks(drafts, words);
+    // The program masks the model vocabulary, which is wider than the tokenizer's; ids past the
+    // tokenizer stay forbidden.
+    const std::size_t positions = drafts.size() + 1;
+    const std::size_t grammar   = setup_.grammar->mask_words();
+    if (words.size() % positions != 0 || words.size() / positions < grammar) {
+        throw std::logic_error("deepseek grammar mask is narrower than the tokenizer");
+    }
+    const std::size_t stride = words.size() / positions;
+    if (stride == grammar) { return setup_.grammar->masks(drafts, words); }
+    std::vector<std::uint32_t> packed(positions * grammar);
+    const std::uint32_t dead = setup_.grammar->masks(drafts, packed);
+    for (std::size_t position = 0; position < positions; ++position) {
+        auto row = words.subspan(position * stride, stride);
+        std::copy_n(packed.begin() + static_cast<std::ptrdiff_t>(position * grammar), grammar, row.begin());
+        std::fill(row.begin() + static_cast<std::ptrdiff_t>(grammar), row.end(), 0U);
+    }
+    return dead;
 }
 
 void OutputSession::constraint_uploaded(std::size_t bytes) noexcept {

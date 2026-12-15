@@ -114,6 +114,38 @@ void Program::Impl::forward_tokens(const TokenId* tokens, int n, int start_pos, 
     forward_chunk(*model, state, request, logits.data(), nullptr, stream);
 }
 
+void Program::Impl::fill_masks(runtime::TokenMaskProvider* provider, std::span<const TokenId> drafts) {
+    mask_dead   = 0;
+    mask_active = provider != nullptr && provider->constrained(0);
+    if (!mask_active) { return; }
+    const std::size_t stride = (static_cast<std::size_t>(model->config.vocab) + 31U) / 32U;
+    mask_words.assign((drafts.size() + 1U) * stride, 0U);
+    mask_dead = provider->fill(0, drafts, mask_words);
+    provider->uploaded(0, mask_words.size() * sizeof(std::uint32_t));
+}
+
+const float* Program::Impl::masked(const float* row, int position) {
+    if (!mask_active) { return row; }
+    const int vocab          = model->config.vocab;
+    const std::size_t stride = (static_cast<std::size_t>(vocab) + 31U) / 32U;
+    if (position < 0 || static_cast<std::size_t>(position + 1) * stride > mask_words.size()) {
+        throw std::logic_error("deepseek grammar mask position is outside the round");
+    }
+    const std::uint32_t* bits = mask_words.data() + static_cast<std::size_t>(position) * stride;
+    masked_logits.assign(row, row + vocab);
+    constexpr float kForbidden = -std::numeric_limits<float>::infinity();
+    for (int id = 0; id < vocab; ++id) {
+        if ((bits[id / 32] & (1U << (id % 32))) == 0U) { masked_logits[static_cast<std::size_t>(id)] = kForbidden; }
+    }
+    return masked_logits.data();
+}
+
+bool Program::Impl::mask_failed(std::uint32_t produced) const noexcept {
+    if (!mask_active || produced == 0) { return false; }
+    const std::uint32_t reached = produced >= 32U ? ~0U : (1U << produced) - 1U;
+    return (mask_dead & reached) != 0U;
+}
+
 TokenId Program::Impl::sample_row(const float* row) {
     if (plan == nullptr || greedy_sample(plan->sampling)) {
         return static_cast<TokenId>(argmax_row(row, model->config.vocab));
@@ -323,7 +355,8 @@ void Program::Impl::shorten_to(int pos) {
 }
 
 PendingBatch Program::Impl::speculative_round(std::uint32_t remaining,
-                                              std::chrono::steady_clock::time_point start) {
+                                              std::chrono::steady_clock::time_point start,
+                                              runtime::TokenMaskProvider* provider) {
     const std::uint32_t room = capacity - fed;
     const std::uint32_t want = policy ? policy->draft_tokens() : 0U;
     // rollback_to records at most kMaxVerify tokens, and one of them is the anchor.
@@ -346,7 +379,8 @@ PendingBatch Program::Impl::speculative_round(std::uint32_t remaining,
         forward_tokens(&next_id, 1, static_cast<int>(fed), false);
         profile.single_ns += since_ns(single);
         ++profile.singles;
-        const TokenId next = sample_row(logits.data());
+        fill_masks(provider, {});
+        const TokenId next = sample_row(masked(logits.data(), 0));
         ++fed;
         has_next = false;
         ++spec_stats.fallback_steps;
@@ -411,7 +445,8 @@ PendingBatch Program::Impl::speculative_round(std::uint32_t remaining,
         forward_tokens(&next_id, 1, static_cast<int>(fed), false);
         profile.single_ns += since_ns(single);
         ++profile.singles;
-        const TokenId next = sample_row(logits.data());
+        fill_masks(provider, {});
+        const TokenId next = sample_row(masked(logits.data(), 0));
         ++fed;
         has_next = false;
         ++spec_stats.fallback_steps;
@@ -419,6 +454,7 @@ PendingBatch Program::Impl::speculative_round(std::uint32_t remaining,
     }
     single_streak = 0;
     round_ids.assign(drafted.ids.begin(), drafted.ids.begin() + static_cast<std::ptrdiff_t>(used + 1));
+    fill_masks(provider, std::span<const TokenId>(round_ids).subspan(1));
     const auto verify_start = std::chrono::steady_clock::now();
     forward_tokens(round_ids.data(), used + 1, static_cast<int>(fed), true);
     profile.verify_ns += since_ns(verify_start);
@@ -430,14 +466,14 @@ PendingBatch Program::Impl::speculative_round(std::uint32_t remaining,
     int agreed = 0;
     if (greedy) {
         while (agreed < used &&
-               argmax_row(rows + static_cast<std::size_t>(agreed) * vocab, vocab) ==
+               argmax_row(masked(rows + static_cast<std::size_t>(agreed) * vocab, agreed), vocab) ==
                    round_ids[static_cast<std::size_t>(agreed + 1)]) {
             ++agreed;
         }
     } else {
         std::uniform_real_distribution<double> unit(0.0, 1.0);
         while (agreed < used) {
-            const double p = probability(rows + static_cast<std::size_t>(agreed) * vocab,
+            const double p = probability(masked(rows + static_cast<std::size_t>(agreed) * vocab, agreed),
                                          round_ids[static_cast<std::size_t>(agreed + 1)]);
             // Drafts are greedy, so the proposal is deterministic: accept with min(1, p_target).
             if (unit(rng) >= p) { break; }
@@ -452,7 +488,7 @@ PendingBatch Program::Impl::speculative_round(std::uint32_t remaining,
     for (int i = 0; i < agreed; ++i) {
         pending_tokens[static_cast<std::size_t>(i)] = round_ids[static_cast<std::size_t>(i + 1)];
     }
-    const float* bonus_row = rows + static_cast<std::size_t>(agreed) * vocab;
+    const float* bonus_row = masked(rows + static_cast<std::size_t>(agreed) * vocab, agreed);
     if (greedy || agreed == used) {
         pending_tokens[static_cast<std::size_t>(agreed)] =
             greedy ? static_cast<TokenId>(argmax_row(bonus_row, vocab)) : draw_row(bonus_row, -1);
@@ -469,10 +505,11 @@ PendingBatch Program::Impl::speculative_round(std::uint32_t remaining,
     pending_counts = {static_cast<std::int32_t>(round_kept)};
     pending_timing = timed(start);
     ++transaction;
-    return program::HandleAccess::make_pending(this, transaction,
-                                               std::span<const SequenceHandle>(&handle, 1), 1,
-                                               pending_tokens, pending_counts, round_kept,
-                                               pending_timing);
+    PendingBatch batch = program::HandleAccess::make_pending(
+        this, transaction, std::span<const SequenceHandle>(&handle, 1), 1, pending_tokens, pending_counts,
+        round_kept, pending_timing);
+    program::HandleAccess::constraint_failed(batch, 0, mask_failed(round_kept));
+    return batch;
 }
 
 void Program::Impl::commit_round(std::uint32_t accepted) {

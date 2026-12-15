@@ -228,7 +228,11 @@ PrefixCheckpoint capture_prefix(const SequenceState& state, int prefix_length, c
         out.regions.push_back({offset, bytes});
     };
     const std::size_t hd_bytes = static_cast<std::size_t>(state.ring_dim_) * 2u;
-    add(state.main_hidden, static_cast<std::size_t>(prefix_length) * state.main_row_bytes_);
+    if (state.main_hidden != nullptr) {
+        const int main_from = state.ring_window_ > 0 ? std::max(prefix_length - state.ring_window_, 0) : 0;
+        add(static_cast<const std::byte*>(state.main_hidden) + static_cast<std::size_t>(main_from) * state.main_row_bytes_,
+            static_cast<std::size_t>(prefix_length - main_from) * state.main_row_bytes_);
+    }
     for (void* ring : state.rings) {
         add(ring, static_cast<std::size_t>(state.ring_window_ + kMaxVerify) * hd_bytes);
     }

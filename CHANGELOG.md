@@ -10,6 +10,10 @@
 - The engine thread stays off the cores that pinned CPU expert workers own. On its whole NUMA node, at a higher priority than the workers, it held one worker's core for about 120 ms in every hybrid prefill layer: a 17-token prompt took 5.5 s to its first token, now 0.46 s.
 - `perplexity --ids DIR` scores one stream per `.i32` file, in file-name order. `--dump-topk` works for DeepSeek-V4.1.
 - Flash-Next (`scripts/serve.cmd`) and Gemma 4 (the voice launch line) give greedy replies identical to 0.2.0 on 12 of 12 prompts each, within 2% of its speed.
+- DeepSeek-V4.1 tool calls: a tool with more than eight optional parameters no longer fails with HTTP 400 `invalid_tool_constraint`. The parameter grammar takes two rules per parameter instead of one branch per subset of optional parameters.
+- DeepSeek-V4.1 samples inside the request grammar (tool calls, `response_format`) after prefill, on decode, and when DSpark drafts are verified; a draft the grammar rejects ends the round. It used to sample freely and fail the request with HTTP 500 "selected token violates the request grammar" when the model strayed.
+- DeepSeek-V4.1 prompt checkpoints keep only the last window rows of the drafter's hidden states (the only rows a draft seed reads) instead of every prompt row, about 30 KB per prompt token less host memory: 1.3 GB at a 45k prompt. A checkpoint that cannot be allocated drops the prompt cache and logs a line instead of failing the request with "bad allocation".
+- `scripts/serve_deepseek41.cmd` serves 524,288 tokens of context (64k before). The context state takes about 22 GiB of VRAM from experts; decode is 16–24% slower than at 64k.
 
 ## 0.2.0
 

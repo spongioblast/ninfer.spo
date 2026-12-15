@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <new>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -132,8 +133,15 @@ void Program::Impl::remember_prompt() {
     PrefixEntry entry;
     entry.tokens.assign(plan->tokens.begin(), plan->tokens.begin() + static_cast<std::ptrdiff_t>(fed));
     entry.image_key = plan->image_key;
-    entry.checkpoint = capture_prefix(state, state.length(), stream);
-    entry.last_logits.assign(logits.begin(), logits.begin() + model->config.vocab);
+    try {
+        entry.checkpoint = capture_prefix(state, state.length(), stream);
+        entry.last_logits.assign(logits.begin(), logits.begin() + model->config.vocab);
+    } catch (const std::bad_alloc&) {
+        prefixes.clear();
+        prefixes.shrink_to_fit();
+        std::fprintf(stderr, "ds41: host memory is short, prompt cache dropped (%u tokens not kept)\n", fed);
+        return;
+    }
     prefixes.erase(std::remove_if(prefixes.begin(), prefixes.end(),
                                   [&](const PrefixEntry& kept) { return kept.tokens == entry.tokens; }),
                    prefixes.end());
@@ -212,9 +220,10 @@ PendingBatch Program::Impl::stage(TokenId token, runtime::ExecutionTiming timing
     pending_counts.clear();
     pending_timing = timing;
     ++transaction;
-    return program::HandleAccess::make_pending(this, transaction,
-                                               std::span<const SequenceHandle>(&handle, 1), 1,
-                                               pending_tokens, {}, 1, timing);
+    PendingBatch batch = program::HandleAccess::make_pending(
+        this, transaction, std::span<const SequenceHandle>(&handle, 1), 1, pending_tokens, {}, 1, timing);
+    program::HandleAccess::constraint_failed(batch, 0, mask_failed(1));
+    return batch;
 }
 
 Program::Program(LoadedModel& model, ProgramOptions options, cudaStream_t stream) {
@@ -436,7 +445,7 @@ ContextProgress Program::poll_context(runtime::CancellationFlagView cancellation
 bool Program::has_context_transaction() const noexcept { return impl_->binding; }
 
 PrefillProgress Program::advance_prefill(SequenceHandle sequence, runtime::ExecutionTiming*,
-                                         runtime::TokenMaskProvider*) {
+                                         runtime::TokenMaskProvider* masks) {
     if (!impl_->owns(sequence) || impl_->prefilled) {
         throw std::logic_error("deepseek prefill sequence is not waiting");
     }
@@ -460,7 +469,8 @@ PrefillProgress Program::advance_prefill(SequenceHandle sequence, runtime::Execu
             return progress;
         }
     }
-    const TokenId next = impl_->sample_row(impl_->logits.data());
+    impl_->fill_masks(masks, {});
+    const TokenId next = impl_->sample_row(impl_->masked(impl_->logits.data(), 0));
     if (impl_->speculating) { impl_->seed_draft(); }
     const auto remember_start = std::chrono::steady_clock::now();
     impl_->remember_prompt();
@@ -489,7 +499,7 @@ ReplayProgress Program::advance_replay(SequenceHandle, runtime::ExecutionTiming*
 
 PendingBatch Program::decode(std::span<const SequenceHandle> sequences,
                              std::span<const runtime::RoundBudget> budgets, runtime::ExecutionTiming*,
-                             runtime::TokenMaskProvider*) {
+                             runtime::TokenMaskProvider* masks) {
     if (sequences.size() != 1 || budgets.size() != 1 || !impl_->owns(sequences[0]) || !impl_->has_next) {
         throw std::logic_error("deepseek decode has no accepted token to feed");
     }
@@ -498,10 +508,11 @@ PendingBatch Program::decode(std::span<const SequenceHandle> sequences,
     }
     const auto start = std::chrono::steady_clock::now();
     if (impl_->speculating) {
-        return impl_->speculative_round(budgets[0].generated_tokens_remaining, start);
+        return impl_->speculative_round(budgets[0].generated_tokens_remaining, start, masks);
     }
     impl_->forward_tokens(&impl_->next_id, 1, static_cast<int>(impl_->fed), false);
-    const TokenId next = impl_->sample_row(impl_->logits.data());
+    impl_->fill_masks(masks, {});
+    const TokenId next = impl_->sample_row(impl_->masked(impl_->logits.data(), 0));
     ++impl_->fed;
     impl_->has_next = false;
     return impl_->stage(next, timed(start));

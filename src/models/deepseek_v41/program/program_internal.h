@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 #include <random>
+#include <span>
 #include <vector>
 
 namespace ninfer::models::deepseek_v41 {
@@ -52,7 +53,13 @@ struct Program::Impl {
     [[nodiscard]] double probability(const float* row, TokenId token) const;
     [[nodiscard]] PendingBatch stage(TokenId token, runtime::ExecutionTiming timing);
     [[nodiscard]] PendingBatch speculative_round(std::uint32_t remaining,
-                                                 std::chrono::steady_clock::time_point start);
+                                                 std::chrono::steady_clock::time_point start,
+                                                 runtime::TokenMaskProvider* provider);
+    // Grammar masks for the next token and, after each draft, the one following it. Without
+    // a constraint the rows are sampled as they are.
+    void fill_masks(runtime::TokenMaskProvider* provider, std::span<const TokenId> drafts);
+    [[nodiscard]] const float* masked(const float* row, int position);
+    [[nodiscard]] bool mask_failed(std::uint32_t produced) const noexcept;
     void commit_round(std::uint32_t accepted);
     void shorten_to(int pos);
     void clear_lane() noexcept;
@@ -88,6 +95,10 @@ struct Program::Impl {
     std::vector<std::int32_t> pending_counts;
     TokenId pending_token = 0;
     runtime::ExecutionTiming pending_timing;
+    bool mask_active        = false;
+    std::uint32_t mask_dead = 0;
+    std::vector<std::uint32_t> mask_words;
+    std::vector<float> masked_logits;
     mutable std::mt19937_64 rng;
 
     bool speculating = false;

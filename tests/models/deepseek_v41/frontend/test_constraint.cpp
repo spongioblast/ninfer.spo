@@ -9,6 +9,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -87,6 +88,30 @@ std::string call_block(bool city_is_text) {
     text += dsml(" parameter name=\"limit\" string=\"false\">2</");
     text.append(kDsml);
     text += " parameter>\n</";
+    text.append(kDsml);
+    text += " invoke>\n</";
+    text.append(kDsml);
+    text += " calls>";
+    return text;
+}
+
+const char* kWideTool =
+    R"({"type":"function","function":{"name":"wide","parameters":{"type":"object","properties":{"p1":{"type":"string"},"p2":{"type":"string"},"p3":{"type":"string"},"p4":{"type":"string"},"p5":{"type":"string"},"p6":{"type":"string"},"p7":{"type":"string"},"p8":{"type":"string"},"p9":{"type":"string"},"p10":{"type":"integer"}}}}})";
+
+std::string wide_call(const std::vector<std::pair<std::string, std::string>>& params) {
+    std::string text = "\n\n";
+    text += dsml(" calls>\n");
+    text += dsml(" invoke name=\"wide\">\n");
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        if (i > 0) { text += "\n"; }
+        const bool raw = params[i].first != "p10";
+        text += dsml(" parameter name=\"" + params[i].first + "\" string=\"" + (raw ? "true" : "false") + "\">");
+        text += params[i].second;
+        text += "</";
+        text.append(kDsml);
+        text += " parameter>";
+    }
+    text += "\n</";
     text.append(kDsml);
     text += " invoke>\n</";
     text.append(kDsml);
@@ -182,6 +207,25 @@ int main() {
                     region_prompt.tokens().end() - static_cast<std::ptrdiff_t>(region_prefill.size()))) {
         return fail("required tool choice did not append the calls opener");
     }
+    auto wide_input = hello(false);
+    wide_input.options.tool_jsons = {kWideTool};
+    auto wide_prompt = frontend.prepare(std::move(wide_input), PreparationControl{});
+    ToolChoice wide_required;
+    wide_required.mode     = ToolChoiceMode::Required;
+    wide_required.parallel = false;
+    auto wide_some = frontend.make_output_session(wide_prompt, {}, {}, {}, {}, wide_required);
+    if (!accepts(wide_some, frontend.tokenize_text(wide_call({{"p1", "a"}, {"p4", "b"}, {"p10", "7"}})))) {
+        return fail("a call with some of ten optional parameters was rejected");
+    }
+    auto wide_none = frontend.make_output_session(wide_prompt, {}, {}, {}, {}, wide_required);
+    if (!accepts(wide_none, frontend.tokenize_text(wide_call({})))) {
+        return fail("a call with none of ten optional parameters was rejected");
+    }
+    auto wide_order = frontend.make_output_session(wide_prompt, {}, {}, {}, {}, wide_required);
+    if (accepts(wide_order, frontend.tokenize_text(wide_call({{"p4", "b"}, {"p1", "a"}})))) {
+        return fail("optional parameters out of declared order were accepted");
+    }
+
     std::cout << "constraints ok\n";
     return 0;
     } catch (const std::exception& error) {

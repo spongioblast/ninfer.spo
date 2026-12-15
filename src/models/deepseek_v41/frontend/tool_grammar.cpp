@@ -130,43 +130,41 @@ int parameters_expr(xgrammar::GrammarBuilder& builder, const Json& schema) {
         }
     }
     struct Prop {
-        int expr      = 0;
+        int rule      = 0;
         bool required = false;
     };
     std::vector<Prop> props;
-    int optional = 0;
     for (auto it = schema["properties"].begin(); it != schema["properties"].end(); ++it) {
         if (!safe_name(it.key())) { fail("parameter name cannot contain markup: " + it.key()); }
         Prop prop;
         prop.required = std::find(required.begin(), required.end(), it.key()) != required.end();
-        prop.expr     = parameter_expr(builder, it.key(), it.value());
-        if (!prop.required) { ++optional; }
+        prop.rule =
+            builder.AddRuleWithHint("dsml_param", parameter_expr(builder, it.key(), it.value()));
         props.push_back(prop);
     }
-    if (optional > 8) { fail("tool has too many optional parameters to constrain"); }
-    const int newline = builder.AddByteString("\n");
-    std::vector<int> choices;
-    const int masks = 1 << optional;
-    for (int mask = 0; mask < masks; ++mask) {
-        std::vector<int> parts;
-        int optional_index = 0;
-        for (const Prop& prop : props) {
-            const bool take = prop.required || ((mask & (1 << optional_index++)) != 0);
-            if (!prop.required && !take) { continue; }
-            if (prop.required && !take) { continue; }
-            if (!parts.empty()) { parts.push_back(newline); }
-            parts.push_back(prop.expr);
+    // Parameters appear in declared order, one per line, optional ones may be skipped.
+    // first[i] covers parameters i.. when none has been written yet; rest[i] covers them
+    // after one has, so each starts with a newline. Two rules per parameter keeps the
+    // grammar linear instead of one branch per subset of optional parameters.
+    const std::size_t count = props.size();
+    std::vector<int> first(count + 1);
+    std::vector<int> rest(count + 1);
+    first[count] = builder.AddRuleWithHint("dsml_params_end", builder.AddEmptyStr());
+    rest[count]  = first[count];
+    for (std::size_t i = count; i-- > 0;) {
+        std::vector<int> lead{builder.AddSequence(
+            {builder.AddRuleRef(props[i].rule), builder.AddRuleRef(rest[i + 1])})};
+        std::vector<int> follow{builder.AddSequence({builder.AddByteString("\n"),
+                                                     builder.AddRuleRef(props[i].rule),
+                                                     builder.AddRuleRef(rest[i + 1])})};
+        if (!props[i].required) {
+            lead.push_back(builder.AddSequence({builder.AddRuleRef(first[i + 1])}));
+            follow.push_back(builder.AddSequence({builder.AddRuleRef(rest[i + 1])}));
         }
-        if (parts.empty()) {
-            choices.push_back(builder.AddEmptyStr());
-        } else if (parts.size() == 1) {
-            choices.push_back(parts[0]);
-        } else {
-            choices.push_back(builder.AddSequence(parts));
-        }
+        first[i] = builder.AddRuleWithHint("dsml_params", builder.AddChoices(lead));
+        rest[i]  = builder.AddRuleWithHint("dsml_params_more", builder.AddChoices(follow));
     }
-    if (choices.size() == 1) { return choices[0]; }
-    return builder.AddChoices(choices);
+    return builder.AddRuleRef(first[0]);
 }
 
 int invoke_expr(xgrammar::GrammarBuilder& builder, const ToolSpec& tool) {

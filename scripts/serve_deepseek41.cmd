@@ -1,7 +1,8 @@
 @echo off
 setlocal
 rem DeepSeek-V4.1-Flash-1214 on one RTX PRO 6000 plus a Xeon with two NUMA nodes: hot experts in
-rem VRAM, cold experts and the Engram tables in host RAM (about 395 GiB). Extra arguments override.
+rem VRAM, cold experts and the Engram tables in host RAM (about 417 GiB). 512k context costs about
+rem 22 GiB of expert VRAM against 64k; --max-context 65536 trades it back. Extra arguments override.
 set "ROOT=%~dp0.."
 if not defined NINFER_BUILD set "NINFER_BUILD=..\build-spo-release"
 set "BUILD_DIR=%ROOT%\%NINFER_BUILD%"
@@ -25,5 +26,5 @@ netstat -ano | findstr /r /c:":%NINFER_PORT% .*LISTENING" >nul && (echo [ERROR] 
 "%SERVE%" serve "%NINFER_MODEL%" --host 127.0.0.1 --port %NINFER_PORT% ^
   --model-id deepseek-ai/DeepSeek-V4.1-Flash-1214 --device 0 --experts hybrid ^
   --spec dspark --draft-tokens auto --draft-confidence 0.5 --vision --stream-tool-calls ^
-  --keep-awake-after-ms 120000 --max-context 65536 --prefill-chunk 4096 --max-concurrency 1 %*
+  --keep-awake-after-ms 120000 --max-context 524288 --prefill-chunk 4096 --max-concurrency 1 %*
 exit /b %ERRORLEVEL%

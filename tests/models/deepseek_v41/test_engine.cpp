@@ -253,6 +253,52 @@ bool scripted_accept(const std::filesystem::path& artifact, const std::int32_t* 
     return ok;
 }
 
+// The random tiny model would leave a choice grammar on its first token, so the output only
+// comes out as one of the choices when every sampled and verified token goes through the mask.
+// The scripted run feeds the plain answer as drafts, so masked verification has to accept them.
+bool constrained_choice(const std::filesystem::path& artifact, const std::int32_t* ids, int prefill) {
+    using ninfer::models::deepseek_v41::DraftScriptSample;
+    using ninfer::models::deepseek_v41::set_draft_script;
+    const std::vector<std::string> choices = {"The quick brown fox jumps over the lazy dog",
+                                              "Pack my box with five dozen liquor jugs"};
+    auto run = [&](bool speculate) {
+        ninfer::Engine engine(engine_options(artifact, speculate));
+        auto request                        = greedy(48);
+        request.stop.include_model_defaults = true;
+        request.constraint                  = ninfer::OutputConstraint::choice(choices);
+        std::vector<ninfer::TokenId> prompt(ids, ids + prefill);
+        return engine.generate(engine.prepare_tokens(std::move(prompt)), request);
+    };
+    try {
+        const auto plain = run(false);
+        const auto spec  = run(true);
+        const std::vector<ninfer::TokenId> answer = plain.generated_token_ids;
+        set_draft_script([&](std::int32_t token) {
+            DraftScriptSample sample;
+            const auto at = std::find(answer.begin(), answer.end(), token);
+            for (auto it = at == answer.end() ? answer.begin() : at + 1;
+                 it != answer.end() && sample.continuation.size() < 4; ++it) {
+                sample.continuation.push_back(*it);
+                sample.confidence.push_back(1.0F);
+            }
+            return sample;
+        });
+        const auto scripted = run(true);
+        set_draft_script({});
+        const bool listed = std::find(choices.begin(), choices.end(), plain.content) != choices.end();
+        const bool ok = listed && spec.content == plain.content && scripted.content == plain.content &&
+                        scripted.speculative.accepted_tokens > 0;
+        std::cout << (ok ? "ok   " : "FAIL ") << "constrained choice [" << plain.content << "] spec ["
+                  << spec.content << "] scripted [" << scripted.content << "] accepted "
+                  << scripted.speculative.accepted_tokens << "\n";
+        return ok;
+    } catch (const std::exception& error) {
+        set_draft_script({});
+        std::cout << "FAIL constrained choice: " << error.what() << "\n";
+        return false;
+    }
+}
+
 bool image_prompt(const std::filesystem::path& artifact, const std::filesystem::path& png) {
     auto options = engine_options(artifact, false);
     options.max_context   = 512;
@@ -485,6 +531,7 @@ int main() {
 
     if (!scripted_accept(artifact, ids, prefill_n)) { ok = false; }
     ninfer::models::deepseek_v41::set_draft_script({});
+    if (!constrained_choice(artifact, ids, prefill_n)) { ok = false; }
     const auto sample = base.parent_path() / "fixtures" / "vision" / "media" / "sample.png";
     if (!std::filesystem::exists(sample) || !image_prompt(artifact, sample)) { ok = false; }
     if (!engram_disk_matches(artifact, ids, prefill_n)) { ok = false; }

@@ -78,8 +78,9 @@ struct CheckpointRegion {
     std::size_t bytes  = 0;
 };
 
-// Only state that outlives a forward: main_hidden rows [0, length), every window ring, the
-// written compressed and index rows, and the compressor states. Per-forward scratch is not kept.
+// Only state that outlives a forward: main_hidden rows [length - window, length) (a draft seed
+// reads no earlier row), every window ring, the written compressed and index rows, and the
+// compressor states. Per-forward scratch is not kept.
 struct PrefixCheckpoint {
     int length                = 0;
     std::size_t storage_bytes = 0;
