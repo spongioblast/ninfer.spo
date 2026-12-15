@@ -11,8 +11,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace ninfer::models::deepseek_v41 {
 namespace {
@@ -35,9 +37,76 @@ bool safe_name(std::string_view name) {
     return !name.empty() && name.find_first_of("\"<>&\r\n") == std::string_view::npos;
 }
 
-bool raw_string_schema(const Json& schema) {
-    if (!schema.is_object() || !schema.contains("type") || !schema["type"].is_string()) { return false; }
-    return schema["type"].get<std::string>() == "string";
+// How a parameter may be written: as raw text (string="true"), as JSON (string="false"), or
+// both. `literals` narrows raw text to a fixed set (string enum or const).
+struct ValueForms {
+    bool raw  = false;
+    bool json = false;
+    std::optional<std::vector<std::string>> literals;
+};
+
+ValueForms value_forms(const Json& schema) {
+    ValueForms forms;
+    if (!schema.is_object()) {
+        forms.raw = forms.json = true;
+        return forms;
+    }
+    auto literal_set = [](const Json& values) -> std::optional<std::vector<std::string>> {
+        std::vector<std::string> out;
+        for (const Json& value : values) {
+            if (!value.is_string()) { return std::nullopt; }
+            out.push_back(value.get<std::string>());
+        }
+        return out;
+    };
+    if (schema.contains("const")) {
+        forms.raw  = schema["const"].is_string();
+        forms.json = !forms.raw;
+        if (forms.raw) { forms.literals = std::vector<std::string>{schema["const"].get<std::string>()}; }
+        return forms;
+    }
+    if (schema.contains("enum") && schema["enum"].is_array()) {
+        forms.literals = literal_set(schema["enum"]);
+        forms.raw      = forms.literals.has_value();
+        forms.json     = !forms.raw;
+        return forms;
+    }
+    for (const char* key : {"anyOf", "oneOf"}) {
+        if (!schema.contains(key) || !schema[key].is_array() || schema[key].empty()) { continue; }
+        std::vector<std::string> merged;
+        bool all_literal = true;
+        for (const Json& branch : schema[key]) {
+            const ValueForms part = value_forms(branch);
+            forms.raw  = forms.raw || part.raw;
+            forms.json = forms.json || part.json;
+            if (part.raw && part.literals) {
+                merged.insert(merged.end(), part.literals->begin(), part.literals->end());
+            } else if (part.raw) {
+                all_literal = false;
+            }
+        }
+        if (forms.raw && all_literal) { forms.literals = std::move(merged); }
+        return forms;
+    }
+    if (!schema.contains("type")) {
+        forms.raw = forms.json = true;
+        return forms;
+    }
+    const Json& type = schema["type"];
+    if (type.is_string()) {
+        forms.raw  = type.get<std::string>() == "string";
+        forms.json = !forms.raw;
+        return forms;
+    }
+    if (type.is_array()) {
+        for (const Json& name : type) {
+            const bool text = name.is_string() && name.get<std::string>() == "string";
+            forms.raw       = forms.raw || text;
+            forms.json      = forms.json || !text;
+        }
+    }
+    if (!forms.raw && !forms.json) { forms.json = true; }
+    return forms;
 }
 
 struct ToolSpec {
@@ -108,63 +177,52 @@ xgrammar::Grammar json_value(const Json& schema) {
 }
 
 int parameter_expr(xgrammar::GrammarBuilder& builder, const std::string& key, const Json& schema) {
-    const bool raw = raw_string_schema(schema);
-    std::string open = marker_tag(" parameter name=\"" + key + "\" string=\"");
-    open += raw ? "true\">" : "false\">";
+    const ValueForms forms = value_forms(schema);
+    const std::string open  = marker_tag(" parameter name=\"" + key + "\" string=\"");
     const std::string close = "</" + std::string(kDsml) + " parameter>";
-    const int value = raw ? builder.AddCharacterClassStar({{0, 59}, {61, 255}}, false)
-                          : builder.AddRuleRef(xgrammar::SubGrammarAdder::Apply(&builder, json_value(schema)));
-    return builder.AddSequence(
-        {builder.AddByteString(open), value, builder.AddByteString(close)});
+    std::vector<int> choices;
+    if (forms.raw) {
+        int value = 0;
+        if (forms.literals && !forms.literals->empty()) {
+            std::vector<int> words;
+            for (const std::string& word : *forms.literals) {
+                words.push_back(word.empty() ? builder.AddEmptyStr() : builder.AddByteString(word));
+            }
+            value = builder.AddChoices(words);
+        } else {
+            // The parser ends a value at "</" plus the DSML marker, so a raw value is any text
+            // without that sequence; a bare '<' (code, HTML, shell redirects) stays legal.
+            value = builder.AddRuleRef(builder.AddRuleWithHint(
+                "dsml_text", builder.AddTagDispatch({{}, false, {"</" + std::string(kDsml)}})));
+        }
+        choices.push_back(builder.AddSequence(
+            {builder.AddByteString(open + "true\">"), value, builder.AddByteString(close)}));
+    }
+    if (forms.json) {
+        const int value = builder.AddRuleRef(xgrammar::SubGrammarAdder::Apply(&builder, json_value(schema)));
+        choices.push_back(builder.AddSequence(
+            {builder.AddByteString(open + "false\">"), value, builder.AddByteString(close)}));
+    }
+    return builder.AddChoices(choices);
 }
 
 int parameters_expr(xgrammar::GrammarBuilder& builder, const Json& schema) {
     if (!schema.contains("properties") || schema["properties"].is_null()) { return builder.AddEmptyStr(); }
     if (!schema["properties"].is_object()) { fail("tool properties must be an object"); }
-    std::vector<std::string> required;
-    if (schema.contains("required") && !schema["required"].is_null()) {
-        if (!schema["required"].is_array()) { fail("tool required list must be an array"); }
-        for (const Json& name : schema["required"]) {
-            if (!name.is_string()) { fail("tool required names must be strings"); }
-            required.push_back(name.get<std::string>());
-        }
-    }
-    struct Prop {
-        int rule      = 0;
-        bool required = false;
-    };
-    std::vector<Prop> props;
+    std::vector<int> params;
     for (auto it = schema["properties"].begin(); it != schema["properties"].end(); ++it) {
         if (!safe_name(it.key())) { fail("parameter name cannot contain markup: " + it.key()); }
-        Prop prop;
-        prop.required = std::find(required.begin(), required.end(), it.key()) != required.end();
-        prop.rule =
-            builder.AddRuleWithHint("dsml_param", parameter_expr(builder, it.key(), it.value()));
-        props.push_back(prop);
+        params.push_back(builder.AddSequence({builder.AddRuleRef(
+            builder.AddRuleWithHint("dsml_param", parameter_expr(builder, it.key(), it.value())))}));
     }
-    // Parameters appear in declared order, one per line, optional ones may be skipped.
-    // first[i] covers parameters i.. when none has been written yet; rest[i] covers them
-    // after one has, so each starts with a newline. Two rules per parameter keeps the
-    // grammar linear instead of one branch per subset of optional parameters.
-    const std::size_t count = props.size();
-    std::vector<int> first(count + 1);
-    std::vector<int> rest(count + 1);
-    first[count] = builder.AddRuleWithHint("dsml_params_end", builder.AddEmptyStr());
-    rest[count]  = first[count];
-    for (std::size_t i = count; i-- > 0;) {
-        std::vector<int> lead{builder.AddSequence(
-            {builder.AddRuleRef(props[i].rule), builder.AddRuleRef(rest[i + 1])})};
-        std::vector<int> follow{builder.AddSequence({builder.AddByteString("\n"),
-                                                     builder.AddRuleRef(props[i].rule),
-                                                     builder.AddRuleRef(rest[i + 1])})};
-        if (!props[i].required) {
-            lead.push_back(builder.AddSequence({builder.AddRuleRef(first[i + 1])}));
-            follow.push_back(builder.AddSequence({builder.AddRuleRef(rest[i + 1])}));
-        }
-        first[i] = builder.AddRuleWithHint("dsml_params", builder.AddChoices(lead));
-        rest[i]  = builder.AddRuleWithHint("dsml_params_more", builder.AddChoices(follow));
-    }
-    return builder.AddRuleRef(first[0]);
+    if (params.empty()) { return builder.AddEmptyStr(); }
+    // Declared parameters, one per line, in any order. Order, repeats, and missing required
+    // ones are left to the client: forcing declared order made the model drop or rename a
+    // parameter it wrote early, and tracking which ones were written needs a rule per subset.
+    const int any  = builder.AddRuleRef(builder.AddRuleWithHint("dsml_param_any", builder.AddChoices(params)));
+    const int more = builder.AddRepeatFromExpr("dsml_params_more",
+                                               builder.AddSequence({builder.AddByteString("\n"), any}), 0, -1);
+    return builder.AddChoices({builder.AddEmptyStr(), builder.AddSequence({any, more})});
 }
 
 int invoke_expr(xgrammar::GrammarBuilder& builder, const ToolSpec& tool) {

@@ -119,6 +119,35 @@ std::string wide_call(const std::vector<std::pair<std::string, std::string>>& pa
     return text;
 }
 
+const char* kMixedTool =
+    R"({"type":"function","function":{"name":"mixed","parameters":{"type":"object","properties":{"mode":{"anyOf":[{"const":"fast"},{"const":"slow"}]},"note":{"type":["string","null"]},"extra":{}},"required":["mode"]}}})";
+
+struct Param {
+    std::string name;
+    bool raw = true;
+    std::string value;
+};
+
+std::string mixed_call(const std::vector<Param>& params) {
+    std::string text = "\n\n";
+    text += dsml(" calls>\n");
+    text += dsml(" invoke name=\"mixed\">\n");
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        if (i > 0) { text += "\n"; }
+        text += dsml(" parameter name=\"" + params[i].name + "\" string=\"" + (params[i].raw ? "true" : "false") + "\">");
+        text += params[i].value;
+        text += "</";
+        text.append(kDsml);
+        text += " parameter>";
+    }
+    text += "\n</";
+    text.append(kDsml);
+    text += " invoke>\n</";
+    text.append(kDsml);
+    text += " calls>";
+    return text;
+}
+
 } // namespace
 
 int main() {
@@ -222,9 +251,39 @@ int main() {
         return fail("a call with none of ten optional parameters was rejected");
     }
     auto wide_order = frontend.make_output_session(wide_prompt, {}, {}, {}, {}, wide_required);
-    if (accepts(wide_order, frontend.tokenize_text(wide_call({{"p4", "b"}, {"p1", "a"}})))) {
-        return fail("optional parameters out of declared order were accepted");
+    if (!accepts(wide_order, frontend.tokenize_text(wide_call({{"p4", "b"}, {"p10", "3"}, {"p1", "a"}})))) {
+        return fail("parameters out of declared order were rejected");
     }
+
+    auto wide_angle = frontend.make_output_session(wide_prompt, {}, {}, {}, {}, wide_required);
+    if (!accepts(wide_angle, frontend.tokenize_text(wide_call(
+                                 {{"p1", "if a < b and c <= d: print(\"<tag>\") 2>&1 </div>"}})))) {
+        return fail("a string parameter with '<' was rejected");
+    }
+    auto wide_marker = frontend.make_output_session(wide_prompt, {}, {}, {}, {}, wide_required);
+    if (accepts(wide_marker,
+                frontend.tokenize_text(wide_call({{"p1", "a</" + std::string(kDsml) + " bogus>b"}})))) {
+        return fail("a string parameter holding the DSML close marker was accepted");
+    }
+
+    auto mixed_input = hello(false);
+    mixed_input.options.tool_jsons = {kMixedTool};
+    auto mixed_prompt = frontend.prepare(std::move(mixed_input), PreparationControl{});
+    auto mixed = [&](const std::vector<Param>& params) {
+        auto session = frontend.make_output_session(mixed_prompt, {}, {}, {}, {}, wide_required);
+        return accepts(session, frontend.tokenize_text(mixed_call(params)));
+    };
+    if (!mixed({{"mode", true, "slow"}})) { return fail("a const branch written as text was rejected"); }
+    if (mixed({{"mode", true, "medium"}})) { return fail("text outside the const branches was accepted"); }
+    if (!mixed({{"note", true, "x < y"}, {"mode", true, "fast"}})) { return fail("nullable string as text was rejected"); }
+    if (!mixed({{"mode", true, "fast"}, {"note", false, "null"}})) { return fail("nullable string as null was rejected"); }
+    if (!mixed({{"mode", true, "fast"}, {"extra", true, "anything"}, {"note", false, "\"q\""}})) {
+        return fail("an untyped parameter as text was rejected");
+    }
+    if (!mixed({{"extra", false, "{\"a\":[1,2]}"}, {"mode", true, "fast"}})) {
+        return fail("an untyped parameter as JSON was rejected");
+    }
+    if (mixed({{"mode", true, "fast"}, {"bogus", true, "x"}})) { return fail("an undeclared parameter was accepted"); }
 
     std::cout << "constraints ok\n";
     return 0;

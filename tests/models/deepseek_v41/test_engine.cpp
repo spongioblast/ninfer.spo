@@ -337,6 +337,65 @@ bool image_prompt(const std::filesystem::path& artifact, const std::filesystem::
     return ok;
 }
 
+// A turn that adds an image after a cached prompt reuses that prompt and decodes as a fresh run.
+bool image_turn_reuse(const std::filesystem::path& artifact, const std::filesystem::path& png) {
+    std::string bytes;
+    {
+        std::ifstream file(png, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(file), {});
+    }
+    auto user = [&](const std::string& text) {
+        ninfer::ChatMessage message;
+        message.role = ninfer::ChatRole::User;
+        ninfer::MessagePart lead;
+        lead.kind = ninfer::MessagePartKind::Text;
+        lead.text = text;
+        message.parts.push_back(std::move(lead));
+        ninfer::MessagePart media;
+        media.kind              = ninfer::MessagePartKind::Media;
+        media.media.kind        = ninfer::MediaKind::Image;
+        media.media.media_type  = "image/png";
+        media.media.source_name = "sample.png";
+        media.media.bytes.assign(bytes.begin(), bytes.end());
+        message.parts.push_back(std::move(media));
+        return message;
+    };
+    auto first = [&]() {
+        ninfer::PromptInput input;
+        input.messages.push_back(user("look "));
+        input.options.enable_thinking = false;
+        return input;
+    };
+    auto second = [&]() {
+        ninfer::PromptInput input = first();
+        ninfer::ChatMessage reply;
+        reply.role = ninfer::ChatRole::Assistant;
+        ninfer::MessagePart text;
+        text.kind = ninfer::MessagePartKind::Text;
+        text.text = "seen";
+        reply.parts.push_back(std::move(text));
+        input.messages.push_back(std::move(reply));
+        input.messages.push_back(user("and now "));
+        return input;
+    };
+    auto options = engine_options(artifact, false);
+    options.max_context   = 1024;
+    options.kv_capacity   = ninfer::KvCapacityPolicy::explicit_capacity(1024);
+    options.enable_vision = true;
+    std::vector<ninfer::TokenId> fresh;
+    {
+        ninfer::Engine engine(options);
+        fresh = engine.generate(engine.prepare(second()), greedy(4)).generated_token_ids;
+    }
+    ninfer::Engine engine(options);
+    (void)engine.generate(engine.prepare(first()), greedy(2));
+    const auto again = engine.generate(engine.prepare(second()), greedy(4));
+    const bool ok = again.reused_prompt_tokens > 0 && again.generated_token_ids == fresh;
+    std::cout << (ok ? "ok   " : "FAIL ") << "image turn reuse " << again.reused_prompt_tokens
+              << " tokens, same reply " << (again.generated_token_ids == fresh) << "\n";
+    return ok;
+}
+
 bool engram_disk_matches(const std::filesystem::path& artifact, const std::int32_t* ids, int prefill) {
     std::vector<ninfer::TokenId> ram_tokens;
     {
@@ -534,6 +593,7 @@ int main() {
     if (!constrained_choice(artifact, ids, prefill_n)) { ok = false; }
     const auto sample = base.parent_path() / "fixtures" / "vision" / "media" / "sample.png";
     if (!std::filesystem::exists(sample) || !image_prompt(artifact, sample)) { ok = false; }
+    if (std::filesystem::exists(sample) && !image_turn_reuse(artifact, sample)) { ok = false; }
     if (!engram_disk_matches(artifact, ids, prefill_n)) { ok = false; }
     if (!hybrid_spec(artifact, ids, prefill_n)) { ok = false; }
     if (!hybrid_scores(artifact, prompt, prefill_n, decode)) { ok = false; }

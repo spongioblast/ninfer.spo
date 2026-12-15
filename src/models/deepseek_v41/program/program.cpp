@@ -33,6 +33,24 @@ int sequence_batch_cap(const LoadedModel& loaded, const ProgramOptions& options)
     return static_cast<int>(std::min<std::uint32_t>(std::max(options.capacity, 1U), floor_batch));
 }
 
+// A checkpoint fits a request whose first images are the checkpoint's and whose other images
+// all start after the checkpoint's tokens: an agent turn that adds a screenshot keeps its cache.
+bool images_extend(const PrefixEntry& entry, const detail::RequestPlan& request) {
+    if (entry.image_key.size() > request.image_key.size() ||
+        !std::equal(entry.image_key.begin(), entry.image_key.end(), request.image_key.begin())) {
+        return false;
+    }
+    std::size_t held = 0;
+    for (const VisionImage& image : request.images) {
+        if (held < entry.image_key.size()) {
+            held += image.content_hash.size();
+            continue;
+        }
+        if (image.span_start < entry.tokens.size()) { return false; }
+    }
+    return held == entry.image_key.size();
+}
+
 runtime::ExecutionTiming timed(std::chrono::steady_clock::time_point start) {
     runtime::ExecutionTiming timing;
     timing.device_wait_ns = static_cast<std::uint64_t>(
@@ -117,7 +135,7 @@ std::uint32_t Program::Impl::reuse_for(const detail::RequestPlan& request) const
     std::uint32_t best = 0;
     for (const PrefixEntry& entry : prefixes) {
         if (entry.tokens.size() > request.tokens.size() || entry.tokens.size() <= best) { continue; }
-        if (entry.image_key != request.image_key) { continue; }
+        if (!images_extend(entry, request)) { continue; }
         if (!std::equal(entry.tokens.begin(), entry.tokens.end(), request.tokens.begin())) { continue; }
         if (entry.last_logits.size() != static_cast<std::size_t>(model->config.vocab)) { continue; }
         best = static_cast<std::uint32_t>(entry.tokens.size());
@@ -403,7 +421,7 @@ ContextProgress Program::poll_context(runtime::CancellationFlagView cancellation
     if (impl_->reuse > 0) {
         const auto found = std::find_if(
             impl_->prefixes.begin(), impl_->prefixes.end(), [&](const PrefixEntry& entry) {
-                return entry.tokens.size() == impl_->reuse && entry.image_key == impl_->plan->image_key;
+                return entry.tokens.size() == impl_->reuse && images_extend(entry, *impl_->plan);
             });
         if (found == impl_->prefixes.end()) {
             throw std::logic_error("deepseek prefix checkpoint disappeared before bind");
