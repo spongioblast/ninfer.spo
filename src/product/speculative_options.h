@@ -10,7 +10,8 @@
 namespace ninfer::product {
 
 [[nodiscard]] inline SpeculativeBackend parse_speculative_backend(std::string_view value) {
-    if (value == "mtp") { return SpeculativeBackend::Mtp; }
+    // dspark is the DeepSeek draft head. It shares the MTP counters and the same options.
+    if (value == "mtp" || value == "dspark") { return SpeculativeBackend::Mtp; }
     if (value == "dflash") { return SpeculativeBackend::DFlash; }
     if (value == "dflash2") { return SpeculativeBackend::DFlash2; }
     throw std::invalid_argument("invalid speculative backend: " + std::string(value));
@@ -109,18 +110,15 @@ inline void apply_speculative_cli_defaults(SpeculativeOptions& options) {
     if (options.backend == SpeculativeBackend::Mtp && options.draft_tokens == 0) {
         options.adaptive_draft_tokens = true;
     }
-    if (options.draft_confidence < 0.0F) {
-        options.draft_confidence =
-            options.backend == SpeculativeBackend::Mtp && options.adaptive_draft_tokens
-                ? kDefaultDraftConfidence
-                : 0.0F;
+    if (options.draft_confidence < 0.0F && options.backend == SpeculativeBackend::Mtp &&
+        options.adaptive_draft_tokens) {
+        options.draft_confidence = kDefaultDraftConfidence;
     }
 }
 
 inline void validate_speculative_cli_options(const SpeculativeOptions& options) {
-    if (options.draft_confidence > 0.0F &&
-        (options.backend != SpeculativeBackend::Mtp || !options.adaptive_draft_tokens)) {
-        throw std::invalid_argument("--draft-confidence requires --spec mtp --draft-tokens auto");
+    if (options.draft_confidence > 0.0F && options.backend != SpeculativeBackend::Mtp) {
+        throw std::invalid_argument("--draft-confidence requires --spec mtp|dspark");
     }
     if (options.draft_window != 0 &&
         (options.backend != SpeculativeBackend::Mtp || !options.adaptive_draft_tokens ||

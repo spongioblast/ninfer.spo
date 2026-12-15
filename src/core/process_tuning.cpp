@@ -4,6 +4,10 @@
 #include <cuda_runtime.h>
 
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -22,6 +26,8 @@ namespace ninfer {
 namespace {
 
 std::atomic<int> g_numa_node{-1};
+std::mutex g_claimed_lock;
+std::vector<std::uint64_t> g_claimed; // per processor group, logical processors of claimed cores
 
 #ifdef _WIN32
 // cudaDevAttrHostNumaId is not stable under WDDM (it read 0 and 1 in two processes for the same
@@ -115,11 +121,48 @@ void tune_current_thread(ThreadRole role) {
     const int node = g_numa_node.load();
     GROUP_AFFINITY affinity{};
     if (node >= 0 && GetNumaNodeProcessorMaskEx(static_cast<USHORT>(node), &affinity)) {
+        {
+            const std::lock_guard lock(g_claimed_lock);
+            if (affinity.Group < g_claimed.size()) {
+                const auto free = affinity.Mask & ~static_cast<KAFFINITY>(g_claimed[affinity.Group]);
+                if (free != 0) { affinity.Mask = free; }
+            }
+        }
         SetThreadGroupAffinity(GetCurrentThread(), &affinity, nullptr);
     }
     if (role == ThreadRole::Engine) { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); }
 #else
     (void)role;
+#endif
+}
+
+void claim_worker_cores(const std::vector<CpuSlot>& slots) {
+#ifdef _WIN32
+    DWORD length = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &length);
+    std::vector<std::byte> buffer(length);
+    auto* first = reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buffer.data());
+    if (length == 0 || !GetLogicalProcessorInformationEx(RelationProcessorCore, first, &length)) {
+        return;
+    }
+    const std::lock_guard lock(g_claimed_lock);
+    for (const CpuSlot& slot : slots) {
+        std::uint64_t core_mask = slot.mask;
+        for (DWORD offset = 0; offset < length;) {
+            const auto* info = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(
+                buffer.data() + offset);
+            offset += info->Size;
+            const GROUP_AFFINITY& core = info->Processor.GroupMask[0];
+            if (core.Group == slot.group && (static_cast<std::uint64_t>(core.Mask) & slot.mask) != 0) {
+                core_mask = static_cast<std::uint64_t>(core.Mask);
+                break;
+            }
+        }
+        if (g_claimed.size() <= slot.group) { g_claimed.resize(slot.group + 1u, 0); }
+        g_claimed[slot.group] |= core_mask;
+    }
+#else
+    (void)slots;
 #endif
 }
 

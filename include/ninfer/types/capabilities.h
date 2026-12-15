@@ -12,6 +12,8 @@ struct ModelCapabilities {
     bool stream_tool_calls     = false;
     bool tool_call_max_tokens  = false;
     bool rewrite_tail          = false;
+    bool vision                = false;
+    bool reasoning_effort      = false;
 };
 
 } // namespace ninfer

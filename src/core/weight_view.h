@@ -47,6 +47,9 @@ struct WeightGeometry {
     std::uint64_t scale_offset        = 0;
     std::uint64_t scale_bytes         = 0;
     std::uint64_t divisor_offset      = 0;
+    // BlockScaleK32RowMajor expert banks: bytes from one expert slab to the next. The code and
+    // scale fields above then describe a single expert, relative to its slab.
+    std::uint64_t expert_stride       = 0;
 };
 
 [[nodiscard]] WeightGeometry weight_geometry(QType format, QuantLayout layout,

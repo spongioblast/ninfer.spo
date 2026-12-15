@@ -67,7 +67,7 @@ public:
     PromptPreparationStats prepare;
     SamplingMode sampling_mode = SamplingMode::Thinking;
     std::variant<models::qwen3_5::PreparedPrompt, models::qwen3_8_flash_next::PreparedPrompt,
-                 models::gemma4::PreparedPrompt>
+                 models::gemma4::PreparedPrompt, models::deepseek_v41::PreparedPrompt>
         value;
 };
 
@@ -158,24 +158,32 @@ public:
     using QwenScoring     = runtime::CausalScoreCore<runtime::ModelInstance>;
     using FlashGeneration = runtime::EngineCore<runtime::FlashNextInstance>;
     using FlashScoring    = runtime::CausalScoreCore<runtime::FlashNextInstance>;
-    using GemmaGeneration = runtime::EngineCore<runtime::Gemma4Instance>;
-    using GemmaScoring    = runtime::CausalScoreCore<runtime::Gemma4Instance>;
-    using Active          = std::variant<std::unique_ptr<runtime::ModelInstance>,
-                                         std::unique_ptr<runtime::FlashNextInstance>,
-                                         std::unique_ptr<runtime::Gemma4Instance>>;
-    using Core            = std::variant<std::monostate, std::unique_ptr<QwenGeneration>,
-                                         std::unique_ptr<QwenScoring>, std::unique_ptr<FlashGeneration>,
-                                         std::unique_ptr<FlashScoring>, std::unique_ptr<GemmaGeneration>,
-                                         std::unique_ptr<GemmaScoring>>;
+    using GemmaGeneration     = runtime::EngineCore<runtime::Gemma4Instance>;
+    using GemmaScoring        = runtime::CausalScoreCore<runtime::Gemma4Instance>;
+    using DeepSeekGeneration  = runtime::EngineCore<runtime::DeepSeekV41Instance>;
+    using DeepSeekScoring     = runtime::CausalScoreCore<runtime::DeepSeekV41Instance>;
+    using Active              = std::variant<std::unique_ptr<runtime::ModelInstance>,
+                                             std::unique_ptr<runtime::FlashNextInstance>,
+                                             std::unique_ptr<runtime::Gemma4Instance>,
+                                             std::unique_ptr<runtime::DeepSeekV41Instance>>;
+    using Core                = std::variant<std::monostate, std::unique_ptr<QwenGeneration>,
+                                             std::unique_ptr<QwenScoring>, std::unique_ptr<FlashGeneration>,
+                                             std::unique_ptr<FlashScoring>, std::unique_ptr<GemmaGeneration>,
+                                             std::unique_ptr<GemmaScoring>,
+                                             std::unique_ptr<DeepSeekGeneration>,
+                                             std::unique_ptr<DeepSeekScoring>>;
 
     explicit Impl(EngineOptions engine_options)
         : options(runtime::normalize_engine_options(std::move(engine_options))),
           device(initialize_device(options)) {
         nvtx::ScopedRange load_range(nvtx::Name::EngineLoad, nvtx::Category::Runtime);
         auto constructed    = runtime::construct_model(options, device);
-        const bool flash = constructed.flash != nullptr;
-        const bool gemma = constructed.gemma != nullptr;
-        if (gemma) {
+        const bool flash    = constructed.flash != nullptr;
+        const bool gemma    = constructed.gemma != nullptr;
+        const bool deepseek = constructed.deepseek != nullptr;
+        if (deepseek) {
+            active.emplace<std::unique_ptr<runtime::DeepSeekV41Instance>>(std::move(constructed.deepseek));
+        } else if (gemma) {
             active.emplace<std::unique_ptr<runtime::Gemma4Instance>>(std::move(constructed.gemma));
         } else if (flash) {
             active.emplace<std::unique_ptr<runtime::FlashNextInstance>>(std::move(constructed.flash));
@@ -198,7 +206,15 @@ public:
             active);
         StartupPhaseScope finalize_phase(options.startup_observer, StartupPhase::EngineFinalize);
         const bool scoring = options.purpose == EnginePurpose::CausalScoring;
-        if (gemma) {
+        if (deepseek) {
+            auto& instance = *std::get<std::unique_ptr<runtime::DeepSeekV41Instance>>(active);
+            if (scoring) {
+                core = std::make_unique<DeepSeekScoring>(instance, device);
+            } else {
+                core = std::make_unique<DeepSeekGeneration>(instance, device, options,
+                                                            std::move(constructed.context_cost));
+            }
+        } else if (gemma) {
             auto& instance = *std::get<std::unique_ptr<runtime::Gemma4Instance>>(active);
             if (scoring) {
                 core = std::make_unique<GemmaScoring>(instance, device);
@@ -334,7 +350,8 @@ std::vector<float> Engine::score_tokens(std::vector<TokenId> tokens, std::uint32
             using CoreState = std::remove_cvref_t<decltype(core)>;
             if constexpr (std::is_same_v<CoreState, std::unique_ptr<Impl::QwenScoring>> ||
                           std::is_same_v<CoreState, std::unique_ptr<Impl::FlashScoring>> ||
-                          std::is_same_v<CoreState, std::unique_ptr<Impl::GemmaScoring>>) {
+                          std::is_same_v<CoreState, std::unique_ptr<Impl::GemmaScoring>> ||
+                          std::is_same_v<CoreState, std::unique_ptr<Impl::DeepSeekScoring>>) {
                 using Prompt = typename std::remove_cvref_t<decltype(*core)>::PreparedPrompt;
                 auto* stored = std::get_if<Prompt>(&prompt.impl_->value);
                 if (stored == nullptr) {
@@ -418,6 +435,14 @@ GenerationHandle Engine::submit(PreparedPrompt prompt, RequestOptions options,
                 models::gemma4::Frontend::apply_tool_choice(value, resolved_options.tool_choice);
                 prompt.impl_->summary = value.summary();
             }
+            if constexpr (std::is_same_v<Prompt, models::deepseek_v41::PreparedPrompt>) {
+                auto* instance = std::get_if<std::unique_ptr<runtime::DeepSeekV41Instance>>(&impl_->active);
+                if (instance == nullptr || *instance == nullptr) {
+                    throw std::logic_error("deepseek prompt has no loaded frontend");
+                }
+                (*instance)->frontend.apply_tool_choice(value, resolved_options.tool_choice);
+                prompt.impl_->summary = value.summary();
+            }
         },
         prompt.impl_->value);
     resolved_options.execution.steering = steering;
@@ -463,7 +488,8 @@ GenerationHandle Engine::submit(PreparedPrompt prompt, RequestOptions options,
                 throw std::logic_error("Engine core is unavailable");
             } else if constexpr (std::is_same_v<CoreState, std::unique_ptr<Impl::QwenScoring>> ||
                                  std::is_same_v<CoreState, std::unique_ptr<Impl::FlashScoring>> ||
-                                 std::is_same_v<CoreState, std::unique_ptr<Impl::GemmaScoring>>) {
+                                 std::is_same_v<CoreState, std::unique_ptr<Impl::GemmaScoring>> ||
+                                 std::is_same_v<CoreState, std::unique_ptr<Impl::DeepSeekScoring>>) {
                 throw std::logic_error("Engine generation core is unavailable");
             } else {
                 using Prompt = typename std::remove_cvref_t<decltype(*core)>::PreparedPrompt;
@@ -552,7 +578,11 @@ ModelCapabilities Engine::model_capabilities() const {
     if (impl_ == nullptr) { throw std::logic_error("Engine is moved from"); }
     return std::visit(
         [](const auto& instance) -> ModelCapabilities {
-            return std::remove_cvref_t<decltype(instance->frontend)>::capabilities();
+            if constexpr (requires { instance->capabilities(); }) {
+                return instance->capabilities();
+            } else {
+                return std::remove_cvref_t<decltype(instance->frontend)>::capabilities();
+            }
         },
         impl_->active);
 }

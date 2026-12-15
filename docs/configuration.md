@@ -9,7 +9,7 @@ Serve flags win over the environment for the switches in `src/core/runtime_optio
 | `NINFER_CUDA_SYNC` | CUDA sync mode: `spin`, `blocking`, `yield`, or `auto`. Any other value fails startup. Unset means spin. |
 | `NINFER_NUMA_NODE` | NUMA node, `-1` through `63`. Also the default for `--numa-node`. |
 | `NINFER_PRIORITY` | `normal` lowers process priority. Anything else, including unset, stays high. Windows only. |
-| `NINFER_THREAD_TUNING` | `0` turns thread tuning off. Windows only. |
+| `NINFER_THREAD_TUNING` | `0` turns thread tuning off. Windows only. Tuning pins the engine thread to the process NUMA node at the highest thread priority, minus the physical cores that pinned CPU expert workers own (DeepSeek-V4.1 hybrid). Before that exclusion the engine thread could sit on a worker's core and hold it for about 120 ms per prefill layer. |
 | `NINFER_PIN_CEILING_GIB` | Cap on pinned host memory in GiB. `0` or unset means no cap. A sign or a value that does not fit is ignored with a warning. |
 | `NINFER_DECODE_WAIT` | `spin`, `sleep`, `block`, or `stock`. Empty keeps the platform default: spin on Windows, sleep elsewhere. Any other value is ignored with a warning. |
 | `NINFER_WAKE_MARGIN_US` | Wake margin, clamped to 0..5000. Default 250 µs, or 1000 µs on Windows in sleep mode. |
@@ -19,9 +19,17 @@ Serve flags win over the environment for the switches in `src/core/runtime_optio
 | `NINFER_Q4_EXACT` | Present means `q4_g32_fp16` trunk projections never round their codes to E4M3: 128 tokens and more take the exact W4A8 GEMM (one FP32 scale per group), shorter prefills the A16 routes. Lower KL, slower prefill. |
 | `NINFER_EXPERT_VRAM_GIB` | Flash-Next only. GiB of VRAM for the hottest routed experts. Decode computes a miss on the CPU. Prefill copies the misses a layer needs into a VRAM scratch, then runs the GPU kernels. `0` or unset keeps every expert in VRAM. The cold copy is pinned and counts toward `NINFER_PIN_CEILING_GIB`. |
 | `NINFER_EXPERT_PROFILE` | Path of a JSON file whose integers are `[layer, expert]` pairs, hottest first. Used only with `NINFER_EXPERT_VRAM_GIB`. Missing or empty falls back to expert-id order. |
-| `NINFER_EXPERT_CPU_THREADS` | Workers for the CPU experts. Default 8. |
-| `NINFER_EXPERT_ADAPT` | `0` keeps the profile's hot set fixed. Otherwise, after each round, up to four experts are swapped so the recent routes stay in VRAM. |
-| `NINFER_ROUTING_DUMP` | Diagnostic. Appends one line per MoE call, `call router_address tokens id id ...`, when CUDA graphs are off (`--no-cuda-graph`). The router address names the layer; `tools/bench/expert_tier_model.py` reads the file and writes the `NINFER_EXPERT_PROFILE` JSON. |
+| `NINFER_EXPERT_VRAM_MIB` | DeepSeek-V4.1 hybrid mode (`--experts hybrid`). MiB of VRAM for hot routed experts. `0` or unset uses all free VRAM minus the 6 GiB safety margin. |
+| `NINFER_EXPERT_PLACEMENT` | DeepSeek-V4.1 hybrid mode. Path to a placement file ranking experts per layer: a `DS41RTS1` route-count file or a Hyperflare `knapsack.safetensors`. Unset keeps the lowest expert ids in VRAM. |
+| `NINFER_ENGRAM_RESIDENCY` | DeepSeek-V4.1. `ram` (default) locks the Engram tables across NUMA nodes; `disk` streams rows on demand with an LRU cache. |
+| `NINFER_ENGRAM_CACHE_MIB` | DeepSeek-V4.1 disk Engram cache size in MiB. |
+| `NINFER_DRAFTER` | DeepSeek-V4.1 optional external drafter safetensors overlay. |
+| `NINFER_EXPERT_CPU_THREADS` | Workers for the CPU experts (Flash-Next default 8; DeepSeek-V4.1 hybrid defaults to cores per NUMA node minus one). |
+| `NINFER_EXPERT_ADAPT` | `0` keeps the profile's hot set fixed. Otherwise, after each round, up to four experts are swapped so the recent routes stay in VRAM. DeepSeek-V4.1 hybrid swaps at prefill chunks and the turn boundary, up to one expert per 32 chunk tokens (4 to 64), largest decayed route-count gain first, and only when the cold expert leads the hot one by at least 8 uses and 1.5×. Decode steps swap up to `NINFER_DS41_DECODE_SWAPS` experts each. |
+| `NINFER_DS41_DECODE_SWAPS` | DeepSeek-V4.1 hybrid. Experts swapped into VRAM per decode step, clamped to 0..64, default 2. The copies run during the step into spare VRAM and take effect at the next step; when the landing buffers do not fit, swaps stay synchronous. `0` turns decode swaps off. |
+| `NINFER_DS41_SWAP_POLICY` | DeepSeek-V4.1 hybrid. `counts` (default) is the decayed route-count rule; `slru` protects the recent 80% of each layer's hot set and inserts the previous step's misses, heaviest first. Any other value is ignored with a warning. |
+| `NINFER_DS41_PREFILL_LIFT` | DeepSeek-V4.1 hybrid. Most cold experts per prefill layer copied to the GPU and run there while the CPU pool runs the rest, heaviest first, as long as the copy stays shorter than the CPU side. Clamped to 0..256, default 64; capped by free VRAM at the first prefill. |
+| `NINFER_ROUTING_DUMP` | Appends one line per MoE call to that path. Flash-Next writes `call router_address tokens id id ...` and needs CUDA graphs off (`--no-cuda-graph`); `tools/bench/expert_tier_model.py` turns it into an `NINFER_EXPERT_PROFILE`. DeepSeek-V4.1 writes `layer rows id id ...` with graphs left on; `tools/ds41_placement/` builds a `DS41RTS1` placement from it. |
 | `NINFER_DEBUG_PLANNER_TRACE` | Present means trace the planner. |
 | `NINFER_DEBUG_LOGITS_DIR` | Directory for logit dumps. |
 | `NINFER_DEBUG_STATE_DIR` | Directory for state dumps. Setting it also turns prefill graphs off. |
@@ -29,6 +37,8 @@ Serve flags win over the environment for the switches in `src/core/runtime_optio
 | `NINFER_DEBUG_PREFILL_GRAPH_AUDIT` | `1` audits prefill graphs. |
 | `NINFER_DEBUG_PREFILL_GRAPH_MEMLOG` | `1` logs prefill-graph memory. |
 | `NINFER_DEBUG_ROUND_STATS` | How many rounds to print, clamped to 0..10000. |
+| `NINFER_DEBUG_DS41_PROFILE` | DeepSeek-V4.1. Every N decode rounds (0..10000, 0 is off), prints two `ds41 profile:` lines to stderr: draft, seed, and verify milliseconds per round, then per layer the cold experts, CPU time, and the GPU gap between handshakes, plus `on_step` and swap time. Each prefill chunk (also each causal scoring chunk) prints its rate, the cold CPU time, and the host wait; the prompt end prints the checkpoint copy time and size. It also times every CPU pool worker (one `lfence` per work item) and prints, per layer, the busiest and the mean worker's GEMM time, the longest barrier wait, and when the last worker started and finished after the batch was published. The first 24 batches whose last worker started more than 20 ms late print a `ds41 pool:` line naming that worker, its node, the longest gap in its spin loop (a long one means the OS ran another thread on its core), and whether it parked. |
+| `NINFER_DEBUG_DS41_DUMP` | DeepSeek-V4.1. Directory that receives every layer's activations for every forward call as raw little-endian files `<call>_<name>.f32` (embedding, Engram input, attention input and output, routed expert ids as int32, MoE output, layer output, final hidden state), the first 64 token rows of each. Slow; for comparing against a reference forward. |
 
 A numeric variable that is not a whole number is ignored with a warning and keeps its default.
 
@@ -82,7 +92,7 @@ The engine does not read these. The scripts, tests, and probes that do are named
 | `--max-concurrency` | 1 | Resident lanes. The engine caps this at 8. `scripts/serve.cmd` passes 3. |
 | `--max-pending-requests` | 16 | Queue length. |
 | `--pending-timeout-ms` | 30000 | How long a queued request waits. |
-| `--prefill-chunk` | 1024 | Prefill unit size, a multiple of 128. `scripts/serve.cmd` passes 8192. |
+| `--prefill-chunk` | 1024 | Prefill unit size, a multiple of 128. `scripts/serve.cmd` passes 8192. DeepSeek-V4.1 hybrid runs each cold expert once per chunk on the CPU, so a larger chunk (4096) spreads that cost over more tokens; its buffers come out of the hot-expert VRAM budget. |
 | `--capture-path` | | Directory for activation captures. A request records only when its JSON sets `capture.record` to true. The record id comes back as `capture.record_id` on the chat completion, the responses object, the last streamed chat chunk, and the Anthropic message. Capture turns do not reuse another request's prefix. |
 | `--capture-sites` | `prompt_last,completion_last` | Which positions to record. Each site is `prompt_last` or `completion_last`. |
 | `--steering-pack` | | Steering pack to load at startup. A request may set `steering.strength` in `[0,1]`. |
@@ -98,7 +108,14 @@ The engine does not read these. The scripts, tests, and probes that do are named
 | `--response-store-max-mib` | 256 | Stored response bytes. |
 | `--device` | 0 | CUDA device. |
 | `--kv-dtype` | bf16 | KV storage: `bf16`, `int8`, `fp8`, `nvfp4`, or `k8v4`. Flash-Next accepts `bf16`, `fp8`, and `int8`. `scripts/serve.cmd` passes `int8`. |
-| `--spec` | | Speculative backend: `mtp`, `dflash`, or `dflash2`. Flash-Next accepts only `mtp`, which `scripts/serve.cmd` uses. |
+| `--experts` | gpu | Routed expert placement: `gpu` or `hybrid` (DeepSeek-V4.1: hottest experts in VRAM, remaining MXFP4 experts in 2 MB NUMA RAM computed on Xeon CPU). |
+| `--expert-vram-mib` | 0 (auto) | DeepSeek-V4.1 hybrid hot-expert VRAM budget in MiB (`0` leaves 6 GiB headroom). |
+| `--expert-placement` | empty | DeepSeek-V4.1 hybrid `knapsack.safetensors` expert priority file. |
+| `--expert-cpu-threads` | auto | CPU worker threads per NUMA node for cold experts. |
+| `--engram-residency` | ram | DeepSeek-V4.1 Engram table residency: `ram` or `disk`. |
+| `--engram-cache-mib` | 0 | DeepSeek-V4.1 disk Engram LRU cache in MiB. |
+| `--drafter` | empty | DeepSeek-V4.1 external drafter overlay path. |
+| `--spec` | | Speculative backend: `mtp`, `dspark` (DeepSeek-V4.1), `dflash`, or `dflash2`. Flash-Next accepts only `mtp`, which `scripts/serve.cmd` uses. |
 | `--draft-tokens` | | Draft length: `auto` or digits. MTP takes `auto` or 1..15. A model may allow less: Qwen3.5 MTP is 1..5. Gemma 4 `auto` is a fixed 6 drafts per round. Flash-Next `auto` is a confidence window whose default widest count is 7. |
 | `--draft-confidence` | 0.25 for `--spec mtp --draft-tokens auto` | 0, or a value in (0, 1). 0 turns confidence windows off. Rejected with a fixed `--draft-tokens`. The gate is captured in CUDA graphs. `--no-cuda-graph`, or `NINFER_MTP_BATCH_GRAPHS=0` when the batch is larger than one, leaves rounds on the statistics window. |
 | `--draft-window` | 7 | Flash-Next only, with `--spec mtp --draft-tokens auto` and `--draft-confidence` above 0. Widest window a lone round verifies, 7..15. Batched rounds stay at 7. Unset keeps 7. |
@@ -115,7 +132,7 @@ The engine does not read these. The scripts, tests, and probes that do are named
 | `--chat-template` | artifact | Override the chat template. |
 | `--no-thinking` | | Disable thinking. |
 | `--preserve-thinking` | | Keep reasoning for the next turn. |
-| `--stream-tool-calls` | off | Flash-Next Chat Completions streams each tool-call name, then argument JSON fragments. Off holds the tool region until the call is complete. Responses, Anthropic Messages, and grammar-constrained calls stay unchanged. Gemma 4 and Qwen3.5 warn at startup and ignore the flag. |
+| `--stream-tool-calls` | off | Flash-Next and DeepSeek-V4.1 Chat Completions stream each tool-call name, then argument JSON fragments. Off holds the tool region until the call is complete. Responses, Anthropic Messages, and grammar-constrained calls stay unchanged. Gemma 4 and Qwen3.5 warn at startup and ignore the flag. |
 | `--cors` | off | Permissive CORS. |
 | `--temperature` | | 0..2. |
 | `--top-p` | | 0..1. |

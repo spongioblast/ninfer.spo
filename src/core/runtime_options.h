@@ -33,6 +33,18 @@ struct RuntimeSwitches {
     std::string decode_wait;
     std::optional<int> wake_margin_us;
     int round_stats = 0;
+    // DeepSeek-V4.1: print one timing line per N decode rounds and per prefill chunk. 0 is off.
+    int ds41_profile = 0;
+    // DeepSeek-V4.1: a directory that receives every layer's activations of every chunk as f32.
+    std::string ds41_dump;
+    // DeepSeek-V4.1: draft every round, even inside a run of single-token rounds.
+    bool ds41_draft_every_round = false;
+    // DeepSeek-V4.1 hybrid: expert swaps per decode step.
+    int ds41_decode_swaps = 2;
+    // DeepSeek-V4.1 hybrid: "counts" or "slru".
+    std::string ds41_swap_policy = "counts";
+    // DeepSeek-V4.1 hybrid: most cold experts per prefill layer run on the GPU. 0 is off.
+    int ds41_prefill_lift = 64;
 
     // q4_g32 prefill keeps one FP32 scale per group instead of the baked E4M3 weights.
     bool q4_exact_prefill = false;
@@ -42,8 +54,16 @@ struct RuntimeSwitches {
     int expert_vram_gib = 0;
     // Optional "<artifact>.experts.json": hottest [layer, expert] pairs first.
     std::string expert_profile;
-    // 0 means the CPU tier's own default (8 workers).
+    // 0 means the CPU tier's own default (8 workers). A DeepSeek hybrid serve flag
+    // stores threads per NUMA node here; 0 on that path is resolved before the write.
     int expert_cpu_threads = 0;
+    // DeepSeek hybrid VRAM budget in MiB. 0 keeps the free-VRAM estimate.
+    int expert_vram_mib = 0;
+    std::string expert_placement;
+    // "ram" or "disk". Empty means ram.
+    std::string engram_residency;
+    int engram_cache_mib = 0;
+    std::string drafter;
     // False freezes the hot set. True lets each round swap toward recent routes.
     bool expert_adapt = true;
     // Empty disables the route dump. A path appends one line per MoE call.
@@ -67,6 +87,12 @@ struct RuntimeSwitchFlags {
     std::optional<bool> prefill_graphs_off;
     std::optional<int> expert_vram_gib;
     std::optional<std::string> expert_profile;
+    std::optional<int> expert_vram_mib;
+    std::optional<std::string> expert_placement;
+    std::optional<int> expert_cpu_threads;
+    std::optional<std::string> engram_residency;
+    std::optional<int> engram_cache_mib;
+    std::optional<std::string> drafter;
 };
 
 [[nodiscard]] const RuntimeSwitches& runtime_switches();

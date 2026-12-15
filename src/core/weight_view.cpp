@@ -61,6 +61,36 @@ DType direct_dtype(QType format) {
     }
 }
 
+constexpr std::uint64_t kSlabAlignment = 4096;
+
+// MXFP4 or MXFP8 rows with one UE8M0 scale per 32 K-axis elements, as [N,K] or a bank [E,N,K].
+WeightGeometry k32_row_geometry(WeightGeometry out, std::span<const std::uint64_t> shape) {
+    if ((out.format != QType::MXFP4 && out.format != QType::MXFP8) ||
+        (shape.size() != 2 && shape.size() != 3)) {
+        throw std::invalid_argument(
+            "block_scale_k32_row_v1 requires MXFP4 or MXFP8 as [N,K] or [E,N,K]");
+    }
+    const auto n = shape[shape.size() - 2];
+    const auto k = shape[shape.size() - 1];
+    if (k % 32) { throw std::invalid_argument("block_scale_k32_row_v1 requires K%32=0"); }
+    out.group_size          = 32;
+    out.padded_columns      = k;
+    out.code_bytes_per_row  = out.format == QType::MXFP4 ? k / 2 : k;
+    out.scale_bytes_per_row = k / 32;
+    out.code_bytes          = mul(n, out.code_bytes_per_row);
+    out.scale_bytes         = mul(n, out.scale_bytes_per_row);
+    out.alignment           = kSlabAlignment;
+    if (shape.size() == 2) {
+        out.scale_offset = aligned(out.code_bytes, 256);
+        out.bytes        = add(out.scale_offset, out.scale_bytes);
+        return out;
+    }
+    out.scale_offset  = aligned(out.code_bytes, kSlabAlignment);
+    out.expert_stride = aligned(add(out.scale_offset, out.scale_bytes), kSlabAlignment);
+    out.bytes         = mul(shape[0], out.expert_stride);
+    return out;
+}
+
 void validate_region(const WeightRegion& region) {
     if (!region.parent || region.begin >= region.end ||
         region.end > region.parent->geometry.elements) {
@@ -107,6 +137,10 @@ WeightGeometry weight_geometry(QType format, QuantLayout layout,
         out.divisor_offset = add(out.scale_offset, out.scale_bytes);
         out.bytes          = add(out.divisor_offset, mul(shape[0], 4));
         return out;
+    }
+    if (layout == QuantLayout::BlockScaleK32RowMajor) { return k32_row_geometry(out, shape); }
+    if (layout == QuantLayout::BlockScaleK32M128x2) {
+        throw std::invalid_argument("block_scale_k32_m128x2 is a device image, not a stored layout");
     }
     if (shape.size() != 2) { throw std::invalid_argument("quantized weight must be a matrix"); }
     const auto n       = shape[0];
@@ -164,6 +198,26 @@ WeightGeometry weight_geometry(QType format, QuantLayout layout,
         out.scale_bytes_per_row = k / 16;
         out.code_bytes          = out.elements / 2;
         out.scale_offset        = aligned(out.code_bytes, 256);
+    } else if (layout == QuantLayout::BlockScale32x32) {
+        if (format != QType::MXFP8 || n % 32 || k % 32) {
+            throw std::invalid_argument("block_scale_32x32_v1 requires MXFP8 with N%32=0, K%32=0");
+        }
+        out.group_size         = 32;
+        out.code_bytes_per_row = k;
+        out.code_bytes         = out.elements;
+        out.scale_offset       = aligned(out.code_bytes, 256);
+        out.scale_bytes        = mul(n / 32, k / 32);
+        out.bytes              = add(out.scale_offset, out.scale_bytes);
+        return out;
+    } else if (layout == QuantLayout::RowInterleavedK32) {
+        if (format != QType::FP8_ENGRAM || k % 32) {
+            throw std::invalid_argument("row_interleaved_k32_v1 requires FP8_ENGRAM with K%32=0");
+        }
+        out.group_size         = 32;
+        out.code_bytes_per_row = add(k, k / 32);
+        out.code_bytes         = mul(n, out.code_bytes_per_row);
+        out.bytes              = out.code_bytes;
+        return out;
     } else {
         throw std::invalid_argument("unknown quantized weight layout");
     }
@@ -216,6 +270,12 @@ std::uint64_t weight_scale_offset(const WeightGeometry& geometry, std::uint64_t 
         const auto inner = row % 128;
         return geometry.scale_offset + (row / 128 * (geometry.shape[1] / 64) + group / 4) * 512 +
                inner % 32 * 16 + inner / 32 * 4 + group % 4;
+    }
+    if (geometry.layout == QuantLayout::BlockScaleK32RowMajor) {
+        return geometry.scale_offset + row * geometry.scale_bytes_per_row + group;
+    }
+    if (geometry.layout == QuantLayout::BlockScale32x32) {
+        return geometry.scale_offset + row / 32 * (geometry.shape[1] / 32) + group;
     }
     return geometry.scale_offset + row * geometry.scale_bytes_per_row + group * 2;
 }
@@ -284,7 +344,8 @@ Weight native_weight(const WeightView& view, float input_divisor) {
         throw std::invalid_argument("quantized native Weight requires unchanged parent K");
     }
     const auto planes = weight_row_planes(region);
-    if ((g.layout == QuantLayout::RowScale || g.layout == QuantLayout::BlockScaleK16M128x4) &&
+    if ((g.layout == QuantLayout::RowScale || g.layout == QuantLayout::BlockScaleK16M128x4 ||
+         g.layout == QuantLayout::BlockScale32x32) &&
         !is_complete_weight(view)) {
         throw std::invalid_argument(
             "this native Weight input requires a complete FP8/NVFP4 parent");
@@ -311,6 +372,20 @@ Weight native_weight(const WeightView& view, float input_divisor) {
         out.scale_nb[1] = out.scale_nb[2] = out.scale_nb[3] = static_cast<std::int64_t>(out.n) * 2;
     } else if (g.layout == QuantLayout::BlockScaleK16M128x4) {
         out.scale_dtype = DType::FP8_E4M3FN;
+    } else if (g.layout == QuantLayout::BlockScaleK32RowMajor) {
+        out.scale_dtype = DType::U8;
+        out.scale_ne[0] = out.k / 32;
+        out.scale_ne[1] = out.n;
+        out.scale_nb[0] = 1;
+        out.scale_nb[1] = static_cast<std::int64_t>(g.scale_bytes_per_row);
+        out.scale_nb[2] = out.scale_nb[3] = out.scale_nb[1] * out.n;
+    } else if (g.layout == QuantLayout::BlockScale32x32) {
+        out.scale_dtype = DType::U8;
+        out.scale_ne[0] = out.k / 32;
+        out.scale_ne[1] = out.n / 32;
+        out.scale_nb[0] = 1;
+        out.scale_nb[1] = out.k / 32;
+        out.scale_nb[2] = out.scale_nb[3] = out.scale_nb[1] * (out.n / 32);
     }
     return out;
 }

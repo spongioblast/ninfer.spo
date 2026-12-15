@@ -365,6 +365,12 @@ def gemma4_q4_a8(model, recipe, sources):
             recipe.use(name, input_name, activation_policy="AllowA8")
 
 
+def deepseek_v41(model, recipe, sources):
+    """Registered name. `python -m tools.convert --recipe deepseek_v41` streams the checkpoint."""
+
+    raise RuntimeError("deepseek_v41 is converted by tools.convert.deepseek_v41 before this recipe runs")
+
+
 def gemma4_fp8_a8(model, recipe, sources):
     """Override: allow A8 (per-token FP8 activations) on every FP8 text-layer projection.
 
@@ -398,4 +404,5 @@ RECIPES = {
     "gemma4_nvfp4_a4": gemma4_nvfp4_a4,
     "gemma4_nvfp4_a4_mlp": gemma4_nvfp4_a4_mlp,
     "gemma4_fp8_a8": gemma4_fp8_a8,
+    "deepseek_v41": deepseek_v41,
 }

@@ -21,5 +21,11 @@ include(qwen3_5/program_sources.cmake)
 
 include(gemma4/execution_sources.cmake)
 
+foreach(deepseek_part frontend_sources execution_sources program_sources)
+  if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/deepseek_v41/${deepseek_part}.cmake")
+    include(deepseek_v41/${deepseek_part}.cmake)
+  endif()
+endforeach()
+
 add_subdirectory(qwen3_8_flash_next)
 add_subdirectory(qwen3_8_flash_next_125b_a6b)

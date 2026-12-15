@@ -16,6 +16,9 @@ add_library(ninfer_core STATIC
   weight_view.cpp
   decode_graph.cpp
   process_tuning.cpp
+  cpu_isa.cpp
+  numa_alloc.cpp
+  overlapped_io.cpp
   runtime_options.cpp
   cuda_error.cpp
   sha256.cpp
@@ -25,7 +28,7 @@ ninfer_internal_includes(ninfer_core)
 ninfer_cuda_archive(ninfer_core)
 target_link_libraries(ninfer_core PUBLIC CUDA::cudart CUDA::nvtx3 Threads::Threads)
 if(WIN32)
-  target_link_libraries(ninfer_core PRIVATE setupapi winmm)
+  target_link_libraries(ninfer_core PRIVATE setupapi winmm advapi32)
 else()
   target_link_libraries(ninfer_core PRIVATE ${CMAKE_DL_LIBS})
 endif()

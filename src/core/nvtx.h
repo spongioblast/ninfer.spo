@@ -86,6 +86,14 @@ enum class Name : std::size_t {
     DFlashAttention,
     DFlashMlp,
     DecodeDFlashTarget,
+    Ds41Chunk,
+    Ds41OnStep,
+    Ds41EngramGather,
+    Ds41Layer,
+    Ds41Attention,
+    Ds41Moe,
+    Ds41HotWait,
+    Ds41ColdPool,
     Count,
 };
 
@@ -205,6 +213,14 @@ enum class Name : std::size_t {
         "dflash.attention",
         "dflash.mlp",
         "decode.dflash.target",
+        "ds41.chunk",
+        "ds41.on_step",
+        "ds41.engram_gather",
+        "ds41.layer",
+        "ds41.attention",
+        "ds41.moe",
+        "ds41.hot_wait",
+        "ds41.cold_pool",
     });
     static_assert(names.size() == static_cast<std::size_t>(Name::Count));
     static const auto handles = [] {

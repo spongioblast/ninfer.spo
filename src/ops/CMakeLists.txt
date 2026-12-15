@@ -21,3 +21,10 @@ include("${CMAKE_CURRENT_LIST_DIR}/linear_topk/sources.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/rmsnorm_rope/sources.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/softmax_attention/sources.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/sparse_moe/sources.cmake")
+# Microscaling (MXFP4/MXFP8) kernels build as their own libraries so their tests link without the
+# whole op set.
+foreach(mx_library linear/mx linear/mxfp4_cpu)
+  if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/${mx_library}/library.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/${mx_library}/library.cmake")
+  endif()
+endforeach()

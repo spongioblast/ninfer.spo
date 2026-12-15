@@ -133,7 +133,19 @@ def main(argv=None):
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--rows-per-chunk", type=int, default=512)
     parser.add_argument("--max-file-bytes", type=int, default=32_000_000_000)
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="for deepseek_v41, map every tensor and print artifact sizes without writing",
+    )
     args = parser.parse_args(argv)
+    if args.recipe == "deepseek_v41":
+        from .deepseek_v41.cli import main as convert_deepseek
+
+        convert_deepseek(args=args)
+        return
+    if args.dry_run:
+        raise ValueError("--dry-run is only supported with --recipe deepseek_v41")
     components = tuple(args.components.split(","))
     if len(components) != len(set(components)):
         raise ValueError("components must not repeat")

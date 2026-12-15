@@ -4,7 +4,7 @@
 
 ## Start the server
 
-Two setups are the ones to launch. The Pi server is `scripts/serve.cmd` ([Pi](pi.md)): Qwen3.8 Flash-Next on port 8003, with the script's own context, KV, MTP, vision, and checkpoint arguments. Gemma 4 voice chat is [below](#gemma-4-for-voice-chat). `ninfer-spo serve --help` prints the flag contract.
+Three setups are the ones to launch. The Pi server is `scripts/serve.cmd` ([Pi](pi.md)): Qwen3.8 Flash-Next on port 8003, with the script's own context, KV, MTP, vision, and checkpoint arguments. Gemma 4 voice chat is [below](#gemma-4-for-voice-chat). DeepSeek-V4.1-Flash is `scripts/serve_deepseek41.cmd` on port 8014 ([below](#deepseek-v41-on-gpu-and-cpu)). `ninfer-spo serve --help` prints the flag contract.
 
 See [CUDA synchronization](cli.md#cuda-synchronization) for `NINFER_CUDA_SYNC`.
 
@@ -1020,6 +1020,35 @@ complete fields and full precision. Operational records never contain prompts, g
 request bodies, credentials, or arbitrary client error messages.
 If a tool marker is returned to text because its structure or tool identity cannot be represented,
 Serve emits one warning with only the failure classification, never the generated markup.
+
+### DeepSeek-V4.1 on GPU and CPU
+
+`scripts/serve_deepseek41.cmd` serves `deepseek_v41.ninfer` (set `NINFER_MODEL`; the
+`deepseek_v41.engram.ninfer` artifact beside it is opened too) on port 8014 with `--experts hybrid`,
+`--spec dspark --draft-tokens auto --draft-confidence 0.5`, vision, `--stream-tool-calls`, 64k
+context, 4096-token prefill chunks, keep-awake after 120 s, and one request at a time.
+
+- **Placement.** The hottest routed experts fill the VRAM left after everything else, minus 6 GiB
+  (`--expert-vram-mib` sets the budget). `NINFER_EXPERT_PLACEMENT` or `--expert-placement` names a
+  `DS41RTS1` route-count file or a Hyperflare `knapsack.safetensors` ranking that decides which
+  experts those are. Without one, the lowest expert ids stay in VRAM. Build a `DS41RTS1` file from
+  your own traffic with [`tools/ds41_placement/`](../tools/ds41_placement/README.md). Startup prints
+  `hybrid experts: ready hot=N (… GiB VRAM) cold=M (… GiB RAM)`.
+- **Cold experts.** Each cold expert is split by rows across the two NUMA nodes and computed by
+  `NINFER_EXPERT_CPU_THREADS` pinned workers per node (the launcher sets 28): AMX tiles for prefill,
+  AVX-512 for decode and verify. A decode layer hands its cold experts to the CPU without a host
+  sync, through mapped memory and a handshake thread on a spare core. Prefill runs every cold expert
+  once per chunk, so a larger `--prefill-chunk` spreads that cost over more tokens.
+- **Swaps.** At each prefill chunk and turn boundary, experts whose recent use clearly leads a
+  hot one are swapped in (`NINFER_EXPERT_ADAPT` in [configuration](configuration.md)). Each
+  decode step also copies up to two experts during the step and switches to them at the next
+  (`NINFER_DS41_DECODE_SWAPS`).
+- **Engram.** `--engram-residency ram` (the default) keeps both Engram tables in locked host memory
+  across the NUMA nodes; `disk` reads rows on demand through an LRU cache of `--engram-cache-mib`.
+- **Threads.** The engine thread runs on the GPU's NUMA node but stays off the cores the CPU
+  workers own. `NINFER_DEBUG_DS41_PROFILE` prints per-layer CPU, GPU, and worker timings.
+
+The launcher's process holds about 395 GiB of host memory with a 96 GB card. Speed and the quality gate are in the README.
 
 ## Live metrics
 

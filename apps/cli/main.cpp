@@ -1,5 +1,6 @@
 #include "cli_main.h"
 #include "core/console_output.h"
+#include "core/runtime_options.h"
 #include "options.h"
 #include "product/host_options.h"
 #include "product/logging/logging.h"
@@ -290,6 +291,25 @@ int ninfer::cli::run_cli_main(int argc, char** argv) {
         request.stop.strings                      = cli.stop_strings;
         request.output.raw                        = cli.raw_output;
 
+        ninfer::RuntimeSwitchFlags switches;
+        if (cli.deepseek.expert_vram_mib > 0) {
+            switches.expert_vram_mib = static_cast<int>(cli.deepseek.expert_vram_mib);
+        }
+        if (!cli.deepseek.expert_placement.empty()) {
+            switches.expert_placement = cli.deepseek.expert_placement.string();
+        }
+        if (cli.deepseek.expert_cpu_threads > 0) {
+            switches.expert_cpu_threads = cli.deepseek.expert_cpu_threads;
+        }
+        if (cli.deepseek.engram == ninfer::EngramResidency::Disk) {
+            switches.engram_residency = "disk";
+        }
+        if (cli.deepseek.engram_cache_mib > 0) {
+            switches.engram_cache_mib = static_cast<int>(cli.deepseek.engram_cache_mib);
+        }
+        if (!cli.deepseek.drafter.empty()) { switches.drafter = cli.deepseek.drafter.string(); }
+        ninfer::apply_runtime_switch_flags(switches);
+
         ninfer::EngineOptions engine_options;
         engine_options.artifact_path      = cli.artifact_path;
         engine_options.chat_template_path = cli.chat_template_path;
@@ -299,6 +319,8 @@ int ninfer::cli::run_cli_main(int argc, char** argv) {
         engine_options.prefill_chunk      = cli.prefill_chunk;
         engine_options.kv_cache           = cli.kv_cache;
         engine_options.speculative        = cli.speculative;
+        engine_options.experts            = cli.experts;
+        engine_options.deepseek           = cli.deepseek;
         engine_options.enable_vision      = cli.enable_vision;
         engine_options.use_cuda_graph     = cli.use_cuda_graph;
         engine_options.host_residency     = cli.host_residency;

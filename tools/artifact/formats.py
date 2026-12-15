@@ -43,7 +43,24 @@ class Fp8RowFormat:
     name: str
 
 
-NumericFormat: TypeAlias = DirectFormat | QuantFormat | Nvfp4Format | Fp8RowFormat
+@dataclass(frozen=True, slots=True)
+class MxFormat:
+    """OCP microscaling codes (E2M1 or E4M3FN) with UE8M0 power-of-two block scales."""
+
+    name: str
+    code_bits: int
+
+
+@dataclass(frozen=True, slots=True)
+class EngramFormat:
+    """Engram table rows: E4M3FN codes followed by one UE8M0 scale per 32 codes."""
+
+    name: str
+
+
+NumericFormat: TypeAlias = (
+    DirectFormat | QuantFormat | Nvfp4Format | Fp8RowFormat | MxFormat | EngramFormat
+)
 
 
 BF16 = DirectFormat("bf16", 2)
@@ -57,6 +74,9 @@ Q6_G64_FP16 = QuantFormat("q6_g64_fp16", 6, 64, -32, 31)
 Q8_G32_FP16 = QuantFormat("q8_g32_fp16", 8, 32, -127, 127)
 NVFP4 = Nvfp4Format("nvfp4", 16)
 FP8_E4M3FN_ROW_BF16 = Fp8RowFormat("fp8_e4m3fn_row_bf16")
+MXFP4 = MxFormat("mxfp4_e2m1_ue8m0", 4)
+MXFP8 = MxFormat("mxfp8_e4m3_ue8m0", 8)
+FP8_ENGRAM = EngramFormat("fp8_engram_e4m3_ue8m0")
 
 
 DIRECT_FORMATS = MappingProxyType({item.name: item for item in (BF16, FP32, INT32)})
@@ -68,8 +88,17 @@ QUANT_FORMATS = MappingProxyType(
 )
 NVFP4_FORMATS = MappingProxyType({NVFP4.name: NVFP4})
 FP8_ROW_FORMATS = MappingProxyType({FP8_E4M3FN_ROW_BF16.name: FP8_E4M3FN_ROW_BF16})
+MX_FORMATS = MappingProxyType({item.name: item for item in (MXFP4, MXFP8)})
+ENGRAM_FORMATS = MappingProxyType({FP8_ENGRAM.name: FP8_ENGRAM})
 NUMERIC_FORMATS = MappingProxyType(
-    {**DIRECT_FORMATS, **QUANT_FORMATS, **NVFP4_FORMATS, **FP8_ROW_FORMATS}
+    {
+        **DIRECT_FORMATS,
+        **QUANT_FORMATS,
+        **NVFP4_FORMATS,
+        **FP8_ROW_FORMATS,
+        **MX_FORMATS,
+        **ENGRAM_FORMATS,
+    }
 )
 
 
@@ -152,6 +181,13 @@ __all__ = [
     "Q8_G32_FP16",
     "NVFP4",
     "FP8_E4M3FN_ROW_BF16",
+    "MXFP4",
+    "MXFP8",
+    "FP8_ENGRAM",
+    "MX_FORMATS",
+    "ENGRAM_FORMATS",
+    "MxFormat",
+    "EngramFormat",
     "DIRECT_FORMATS",
     "QUANT_FORMATS",
     "NVFP4_FORMATS",

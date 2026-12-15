@@ -4,11 +4,14 @@
 #include "artifact/materializer.h"
 #include "artifact/reader.h"
 #include "core/arena.h"
+#include "core/numa_alloc.h"
 #include "core/nvml_memory.h"
+#include "core/runtime_options.h"
 #include "core/startup.h"
 #include "models/qwen3_5/load.h"
 #include "models/qwen3_8_flash_next/impl/activation_control.h"
 #include "models/qwen3_5/measurement.h"
+#include "models/deepseek_v41/load/vision_state.h"
 #include "models/registry.h"
 
 #include <algorithm>
@@ -28,6 +31,41 @@ using Clock = std::chrono::steady_clock;
 
 std::size_t current_free_device_bytes();
 void log_startup_memory(const EngineOptions& options);
+
+int deepseek_cpu_workers(int requested) {
+    if (requested > 0) { return requested; }
+    const int nodes = std::max(numa_node_count(), 1);
+    int per        = 0;
+    for (int node = 0; node < nodes; ++node) {
+        const int cores = static_cast<int>(numa_node_cores(node).size());
+        if (cores <= 0) { continue; }
+        per = per == 0 ? cores : std::min(per, cores);
+    }
+    if (per >= 4) { return per - 1; }
+    return std::max(per, 1);
+}
+
+DeepSeekOptions resolved_deepseek_options(const EngineOptions& options) {
+    DeepSeekOptions placement = options.deepseek;
+    const RuntimeSwitches& switches = runtime_switches();
+    if (placement.expert_vram_mib == 0 && switches.expert_vram_mib > 0) {
+        placement.expert_vram_mib = static_cast<std::uint32_t>(switches.expert_vram_mib);
+    }
+    if (placement.expert_placement.empty() && !switches.expert_placement.empty()) {
+        placement.expert_placement = switches.expert_placement;
+    }
+    if (placement.expert_cpu_threads == 0 && switches.expert_cpu_threads > 0) {
+        placement.expert_cpu_threads = switches.expert_cpu_threads;
+    }
+    if (placement.engram == EngramResidency::Ram && switches.engram_residency == "disk") {
+        placement.engram = EngramResidency::Disk;
+    }
+    if (placement.engram_cache_mib == 0 && switches.engram_cache_mib > 0) {
+        placement.engram_cache_mib = static_cast<std::uint32_t>(switches.engram_cache_mib);
+    }
+    if (placement.drafter.empty() && !switches.drafter.empty()) { placement.drafter = switches.drafter; }
+    return placement;
+}
 
 void validate_options(const EngineOptions& options) {
     if (options.artifact_path.empty()) {
@@ -97,6 +135,7 @@ concept GenerationContract =
 
 static_assert(GenerationContract<models::qwen3_5::RuntimeTypes>);
 static_assert(GenerationContract<models::qwen3_8_flash_next::v3::RuntimeTypes>);
+static_assert(GenerationContract<models::deepseek_v41::RuntimeTypes>);
 
 models::Architecture peek_architecture(const artifact::Reader& reader) {
     const auto& config = reader.directory().component("text").config;
@@ -306,6 +345,12 @@ std::string resource_text(artifact::Binder& binder, std::string_view role) {
     return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
 }
 
+std::string optional_resource(artifact::Binder& binder, std::string_view role) {
+    try {
+        return resource_text(binder, role);
+    } catch (const std::exception&) { return {}; }
+}
+
 ConstructedModel construct_gemma4(EngineOptions& options, DeviceContext& device,
                                   artifact::Reader& reader,
                                   std::chrono::steady_clock::time_point start) {
@@ -414,6 +459,124 @@ ConstructedModel construct_gemma4(EngineOptions& options, DeviceContext& device,
     return constructed;
 }
 
+ModelCapabilities DeepSeekV41Instance::capabilities() const {
+    ModelCapabilities caps = models::deepseek_v41::Frontend::capabilities();
+    const models::deepseek_v41::VisionState* vision = model ? model->vision.get() : nullptr;
+    caps.vision = vision != nullptr && vision->present && vision->weights.n_layers > 0;
+    return caps;
+}
+
+ConstructedModel construct_deepseek(EngineOptions& options, DeviceContext& device,
+                                     artifact::Reader& reader,
+                                     std::chrono::steady_clock::time_point start) {
+    namespace ds = models::deepseek_v41;
+    options.max_concurrency = 1;
+    if (options.kv_cache != KvCacheStorage::BFloat16) {
+        throw std::invalid_argument("deepseek_v41 KV cache is bf16 only");
+    }
+    const SpeculativeOptions& speculative = options.speculative;
+    if (speculative.backend != SpeculativeBackend::None &&
+        speculative.backend != SpeculativeBackend::Mtp) {
+        throw std::invalid_argument(
+            "DeepSeek-V4.1 speculative decoding is DSpark, selected with --spec mtp or --spec dspark");
+    }
+    if (speculative.draft_window != 0) {
+        throw std::invalid_argument("--draft-window is a Flash-Next adaptive MTP option");
+    }
+    if (options.prefill_chunk == 0) {
+        throw std::invalid_argument("deepseek_v41 prefill chunk must be positive");
+    }
+    DeepSeekOptions placement = resolved_deepseek_options(options);
+    const int cpu_workers = deepseek_cpu_workers(placement.expert_cpu_threads);
+    if (options.experts == ExpertPlacement::Hybrid) {
+        RuntimeSwitchFlags flags;
+        flags.expert_cpu_threads = cpu_workers;
+        if (placement.expert_vram_mib > 0) {
+            flags.expert_vram_mib = static_cast<int>(placement.expert_vram_mib);
+        }
+        if (!placement.expert_placement.empty()) {
+            flags.expert_placement = placement.expert_placement.string();
+        }
+        apply_runtime_switch_flags(flags);
+    }
+    artifact::Binder binder(reader);
+    ds::FrontendResources resources;
+    resources.tokenizer_json         = resource_text(binder, "tokenizer.json");
+    resources.generation_config_json = optional_resource(binder, "generation_config.json");
+    resources.config_json            = optional_resource(binder, "config.json");
+    ds::LoadOptions load_options;
+    load_options.embed_on_host = true;
+    if (options.experts == ExpertPlacement::Hybrid) { ds::defer_routed_experts(load_options); }
+    if (!placement.drafter.empty()) { load_options.drafter_path = placement.drafter.string(); }
+    load_options.engram = placement.engram == EngramResidency::Disk ? ds::EngramResidency::Disk
+                                                                    : ds::EngramResidency::Ram;
+    if (placement.engram_cache_mib > 0) {
+        load_options.engram_cache_mib = static_cast<int>(placement.engram_cache_mib);
+    }
+    auto loaded = std::make_unique<ds::LoadedModel>(
+        ds::load_model(options.artifact_path.string(), device, load_options));
+    device.synchronize();
+    const bool speculate = speculative.backend == SpeculativeBackend::Mtp;
+    std::uint32_t draft_tokens = 0;
+    if (speculate) {
+        const std::uint32_t block = static_cast<std::uint32_t>(std::max(loaded->config.block_size, 1));
+        draft_tokens = speculative.adaptive_draft_tokens || speculative.draft_tokens == 0
+                           ? block
+                           : std::min(speculative.draft_tokens, block);
+    }
+    std::uint32_t capacity = options.max_context;
+    if (options.kv_capacity.mode == KvCapacityMode::Explicit) {
+        capacity = std::min(capacity, options.kv_capacity.explicit_tokens);
+    }
+    if (capacity < 2) {
+        throw std::invalid_argument("deepseek_v41 context must be at least 2 tokens");
+    }
+    options.max_context = capacity;
+    resources.max_context = capacity;
+    ds::ProgramOptions program_options;
+    program_options.capacity          = capacity;
+    program_options.prefill_chunk     = options.prefill_chunk;
+    program_options.draft_tokens      = draft_tokens;
+    program_options.hybrid            = options.experts == ExpertPlacement::Hybrid;
+    program_options.draft_confidence  = speculate && speculative.draft_confidence < 0.0F
+                                            ? ds::kDefaultDraftConfidence
+                                            : std::max(speculative.draft_confidence, 0.0F);
+    program_options.expert_vram_mib   = placement.expert_vram_mib;
+    program_options.expert_placement  = placement.expert_placement;
+    program_options.expert_cpu_threads = cpu_workers;
+    auto program = std::make_unique<ds::Program>(*loaded, program_options, device.stream);
+    device.synchronize();
+    auto instance = std::make_unique<DeepSeekV41Instance>(std::move(loaded), ds::Frontend(std::move(resources)),
+                                                          std::move(program), capacity);
+    instance->placement             = placement;
+    instance->resolved_cpu_threads  = cpu_workers;
+    instance->draft_confidence      = program_options.draft_confidence;
+    instance->kv_capacity_resolution.mode             = options.kv_capacity.mode;
+    instance->kv_capacity_resolution.resolved_tokens  = capacity;
+    instance->kv_capacity_resolution.main_page_groups = capacity;
+    instance->kv_capacity_resolution.maximum_main_page_groups = capacity;
+    instance->kv_capacity_resolution.available_after_startup_bytes = current_free_device_bytes();
+    const std::string signature = "deepseek-v41-prefill-1";
+    auto context_cost           = resolve_context_machine_cost(
+        {.hardware_class = context_cost_hardware_class(device.props.name, device.props.major, device.props.minor),
+         .prefill_signature = signature},
+        options.context_cost.preset_path);
+    LoadSummary summary;
+    summary.architecture = std::string(models::architecture_name(models::Architecture::DeepSeekV41));
+    summary.model_name   = reader.directory().metadata.value("name", std::string("deepseek_v41"));
+    summary.prefill_signature = signature;
+    summary.weight_formats    = {"mxfp8", "bf16"};
+    summary.load_seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    summary.context_cost = std::move(context_cost.summary);
+    ConstructedModel constructed;
+    constructed.deepseek     = std::move(instance);
+    constructed.load         = std::move(summary);
+    constructed.context_cost = std::move(context_cost.model);
+    log_startup_memory(options);
+    return constructed;
+}
+
 ConstructedModel construct_model(EngineOptions& options, DeviceContext& device) {
     validate_options(options);
     const auto start = Clock::now();
@@ -421,6 +584,9 @@ ConstructedModel construct_model(EngineOptions& options, DeviceContext& device) 
     artifact::Reader reader(options.artifact_path);
     inspect.complete();
     const auto architecture = peek_architecture(reader);
+    if (architecture == models::Architecture::DeepSeekV41) {
+        return construct_deepseek(options, device, reader, start);
+    }
     if (architecture == models::Architecture::Qwen3_8FlashNext) {
         return construct_flash_next(options, device, reader, start);
     }

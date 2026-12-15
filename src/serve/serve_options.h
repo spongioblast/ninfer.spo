@@ -49,6 +49,8 @@ struct ServeOptions {
     int device                             = 0;
     KvCacheStorage kv_cache                = KvCacheStorage::BFloat16;
     SpeculativeOptions speculative;
+    ExpertPlacement experts = ExpertPlacement::Gpu;
+    DeepSeekOptions deepseek;
     ContextCacheOptions context_cache;
     HostResidencyOptions host_residency;
     RuntimeSwitchFlags runtime_switches;

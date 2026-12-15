@@ -1,0 +1,1205 @@
+[
+ {
+  "text": "Hello world, this is a test.",
+  "ids": [
+   19923,
+   2058,
+   14,
+   566,
+   344,
+   260,
+   1950,
+   16
+  ],
+  "decoded": "Hello world, this is a test."
+ },
+ {
+  "text": "don't I'M you'RE they've we'll He'd it's 'tis",
+  "ids": [
+   20385,
+   1664,
+   342,
+   125845,
+   440,
+   9,
+   3827,
+   851,
+   5270,
+   579,
+   5922,
+   1166,
+   7485,
+   436,
+   734,
+   905,
+   61919
+  ],
+  "decoded": "don't I'M you'RE they've we'll He'd it's 'tis"
+ },
+ {
+  "text": "CamelCaseWord HTTPServer XMLHttpRequest iPhone eBay",
+  "ids": [
+   37,
+   31105,
+   15434,
+   21412,
+   118118,
+   20023,
+   31792,
+   15718,
+   8546,
+   25930,
+   93908
+  ],
+  "decoded": "CamelCaseWord HTTPServer XMLHttpRequest iPhone eBay"
+ },
+ {
+  "text": "ALLCAPS WORD's OK'll",
+  "ids": [
+   2570,
+   11059,
+   79732,
+   117021,
+   734,
+   20370,
+   5922
+  ],
+  "decoded": "ALLCAPS WORD's OK'll"
+ },
+ {
+  "text": "1234567 89 0 3.14159 1,000,000 v2.0.1",
+  "ids": [
+   6895,
+   18009,
+   25,
+   223,
+   4362,
+   223,
+   18,
+   223,
+   21,
+   16,
+   9926,
+   3318,
+   223,
+   19,
+   14,
+   1320,
+   14,
+   1320,
+   374,
+   20,
+   16,
+   18,
+   16,
+   19
+  ],
+  "decoded": "1234567 89 0 3.14159 1,000,000 v2.0.1"
+ },
+ {
+  "text": "x\u00b2+y\u00b3 \u00bd \u2163 \u2460\u2461\u2462",
+  "ids": [
+   90,
+   1628,
+   35576,
+   5826,
+   223,
+   23951,
+   223,
+   23603,
+   99,
+   223,
+   104894,
+   21686
+  ],
+  "decoded": "x\u00b2+y\u00b3 \u00bd \u2163 \u2460\u2461\u2462"
+ },
+ {
+  "text": "\u4e2d\u6587\u5206\u8bcd\u6d4b\u8bd5\uff0c\u8fd9\u662f\u4e00\u4e2a\u53e5\u5b50\u3002\u65e5\u672c\u8a9e\u306e\u30c6\u30ad\u30b9\u30c8\u3001\u30ab\u30bf\u30ab\u30ca\u30fb\u3072\u3089\u304c\u306a",
+  "ids": [
+   21134,
+   121402,
+   10251,
+   303,
+   28669,
+   28422,
+   320,
+   88768,
+   1576,
+   17383,
+   20367,
+   24552,
+   410,
+   15961,
+   11767,
+   15961,
+   27071,
+   4825,
+   40259,
+   4970,
+   2936,
+   2942
+  ],
+  "decoded": "\u4e2d\u6587\u5206\u8bcd\u6d4b\u8bd5\uff0c\u8fd9\u662f\u4e00\u4e2a\u53e5\u5b50\u3002\u65e5\u672c\u8a9e\u306e\u30c6\u30ad\u30b9\u30c8\u3001\u30ab\u30bf\u30ab\u30ca\u30fb\u3072\u3089\u304c\u306a"
+ },
+ {
+  "text": "\u30a2\u30fb\u30a4 \u309b\u309c\u309d\u309e \u30fc\u301c",
+  "ids": [
+   10194,
+   4825,
+   7909,
+   223,
+   665,
+   252,
+   665,
+   253,
+   665,
+   254,
+   665,
+   255,
+   223,
+   4045,
+   56096
+  ],
+  "decoded": "\u30a2\u30fb\u30a4 \u309b\u309c\u309d\u309e \u30fc\u301c"
+ },
+ {
+  "text": "\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22ABCdef \u0e44\u0e17\u0e22ABCDE \u0e01\u0e02\u0e04Ab",
+  "ids": [
+   100663,
+   39311,
+   29080,
+   3465,
+   223,
+   39311,
+   51453,
+   39,
+   42512,
+   4852,
+   3246,
+   6754
+  ],
+  "decoded": "\u0e20\u0e32\u0e29\u0e32\u0e44\u0e17\u0e22ABCdef \u0e44\u0e17\u0e22ABCDE \u0e01\u0e02\u0e04Ab"
+ },
+ {
+  "text": "\u041f\u0440\u0438\u0432\u0435\u0442, \u043c\u0438\u0440! \u042d\u0442\u043e \u0442\u0435\u0441\u0442: \u0417\u0410\u0413\u041b\u0410\u0412\u041d\u042b\u0415 \u0438 \u0441\u0442\u0440\u043e\u0447\u043d\u044b\u0435.",
+  "ids": [
+   24797,
+   8919,
+   14,
+   74779,
+   3,
+   25215,
+   5565,
+   839,
+   28,
+   11820,
+   7626,
+   13203,
+   109144,
+   6408,
+   93940,
+   11040,
+   1130,
+   39792,
+   43662,
+   16
+  ],
+  "decoded": "\u041f\u0440\u0438\u0432\u0435\u0442, \u043c\u0438\u0440! \u042d\u0442\u043e \u0442\u0435\u0441\u0442: \u0417\u0410\u0413\u041b\u0410\u0412\u041d\u042b\u0415 \u0438 \u0441\u0442\u0440\u043e\u0447\u043d\u044b\u0435."
+ },
+ {
+  "text": "\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645 123 \u0639\u0631\u0628\u064a",
+  "ids": [
+   10393,
+   2212,
+   53067,
+   9254,
+   1183,
+   14059,
+   223,
+   6895,
+   2447,
+   111016
+  ],
+  "decoded": "\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645 123 \u0639\u0631\u0628\u064a"
+ },
+ {
+  "text": "  leading spaces   and    runs\t\ttabs\n\nnewlines\r\nCRLF  \n  mixed",
+  "ids": [
+   223,
+   6646,
+   13564,
+   262,
+   305,
+   361,
+   12122,
+   200,
+   17299,
+   10284,
+   271,
+   2839,
+   12678,
+   204,
+   201,
+   8002,
+   68688,
+   2143,
+   223,
+   11168
+  ],
+  "decoded": "  leading spaces   and    runs\t\ttabs\n\nnewlines\r\nCRLF  \n  mixed"
+ },
+ {
+  "text": "trailing spaces   ",
+  "ids": [
+   19660,
+   7400,
+   13564,
+   361
+  ],
+  "decoded": "trailing spaces   "
+ },
+ {
+  "text": "\n\n\n",
+  "ids": [
+   6328
+  ],
+  "decoded": "\n\n\n"
+ },
+ {
+  "text": "a\u0001b \u0001\u0002c \u0000 end\u007f",
+  "ids": [
+   67,
+   192,
+   68,
+   223,
+   192,
+   193,
+   69,
+   223,
+   191,
+   1522,
+   224
+  ],
+  "decoded": "a\u0001b \u0001\u0002c \u0000 end\u007f"
+ },
+ {
+  "text": "zero\u200bwidth\u200djoin \ufeffbom",
+  "ids": [
+   20692,
+   35020,
+   12356,
+   46088,
+   23277,
+   223,
+   15251,
+   68,
+   316
+  ],
+  "decoded": "zero\u200bwidth\u200djoin \ufeffbom"
+ },
+ {
+  "text": "emoji \ud83d\ude00\ud83d\udc4d\ud83c\udffd family \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 flags \ud83c\uddfa\ud83c\uddf8",
+  "ids": [
+   18872,
+   7063,
+   53769,
+   225,
+   92526,
+   40965,
+   124,
+   3096,
+   52780,
+   104,
+   46088,
+   25730,
+   105,
+   46088,
+   25730,
+   103,
+   30698,
+   77579,
+   121,
+   43754,
+   119
+  ],
+  "decoded": "emoji \ud83d\ude00\ud83d\udc4d\ud83c\udffd family \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 flags \ud83c\uddfa\ud83c\uddf8"
+ },
+ {
+  "text": "combining e\u0301 a\u0300\u0300 \u0301x",
+  "ids": [
+   23182,
+   2367,
+   312,
+   17793,
+   260,
+   45345,
+   45345,
+   223,
+   17793,
+   90
+  ],
+  "decoded": "combining e\u0301 a\u0300\u0300 \u0301x"
+ },
+ {
+  "text": "punct!!! ??? ... --- ((( ))) [x] {y} <tag> @user #hash $5 %20 ^&*",
+  "ids": [
+   82,
+   19789,
+   34513,
+   93041,
+   4588,
+   11569,
+   53914,
+   1900,
+   2542,
+   764,
+   90,
+   63,
+   680,
+   91,
+   95,
+   818,
+   24164,
+   32,
+   2390,
+   5265,
+   1823,
+   35261,
+   957,
+   23,
+   3104,
+   397,
+   8869,
+   8,
+   12
+  ],
+  "decoded": "punct!!! ??? ... --- ((( ))) [x] {y} <tag> @user #hash $5 %20 ^&*"
+ },
+ {
+  "text": " !leading-space-punct\n !! \n",
+  "ids": [
+   4050,
+   36290,
+   56119,
+   3095,
+   19789,
+   201,
+   62932,
+   539
+  ],
+  "decoded": " !leading-space-punct\n !! \n"
+ },
+ {
+  "text": "code: if (x == 1) { return foo_bar(baz); }\n\tint main() {}\n",
+  "ids": [
+   8308,
+   28,
+   855,
+   343,
+   90,
+   2606,
+   223,
+   19,
+   11,
+   680,
+   1354,
+   52735,
+   100869,
+   7011,
+   1521,
+   3171,
+   1554,
+   11041,
+   1840,
+   1393,
+   28257
+  ],
+  "decoded": "code: if (x == 1) { return foo_bar(baz); }\n\tint main() {}\n"
+ },
+ {
+  "text": "<think>not special here</think> <|user|> <tool_call>",
+  "ids": [
+   128821,
+   2869,
+   3953,
+   2155,
+   128822,
+   818,
+   94,
+   5265,
+   94,
+   32,
+   818,
+   72461,
+   112042,
+   32
+  ],
+  "decoded": "<think>not special here</think> <|user|> <tool_call>"
+ },
+ {
+  "text": "MiXeD cAsE wOrDs AnD 'S 's 'Ll 'LL",
+  "ids": [
+   48076,
+   58,
+   71,
+   38,
+   274,
+   2991,
+   39,
+   281,
+   5124,
+   37766,
+   1417,
+   38,
+   905,
+   53,
+   905,
+   85,
+   905,
+   85209,
+   905,
+   3699
+  ],
+  "decoded": "MiXeD cAsE wOrDs AnD 'S 's 'Ll 'LL"
+ },
+ {
+  "text": "'s alone 's",
+  "ids": [
+   734,
+   7472,
+   905,
+   85
+  ],
+  "decoded": "'s alone 's"
+ },
+ {
+  "text": "x'y z'ss O'Neil rock'n'roll",
+  "ids": [
+   90,
+   71067,
+   961,
+   734,
+   85,
+   541,
+   9,
+   77248,
+   8630,
+   55592,
+   9,
+   2686
+  ],
+  "decoded": "x'y z'ss O'Neil rock'n'roll"
+ },
+ {
+  "text": "\u01c5ungla \u01c8 \u01c7 \u01cb titlecase",
+  "ids": [
+   134,
+   230,
+   1617,
+   4558,
+   223,
+   134,
+   233,
+   223,
+   134,
+   232,
+   223,
+   134,
+   236,
+   6407,
+   11675
+  ],
+  "decoded": "\u01c5ungla \u01c8 \u01c7 \u01cb titlecase"
+ },
+ {
+  "text": "\u02b0\u02b2 modifier \u02b0a a\u02b0 A\u02b0b",
+  "ids": [
+   126634,
+   96558,
+   62844,
+   223,
+   126634,
+   67,
+   260,
+   126634,
+   334,
+   126634,
+   68
+  ],
+  "decoded": "\u02b0\u02b2 modifier \u02b0a a\u02b0 A\u02b0b"
+ },
+ {
+  "text": "\u24b6\u24d1 \u249c circled",
+  "ids": [
+   105625,
+   117,
+   161,
+   244,
+   242,
+   1327,
+   243,
+   253,
+   119136
+  ],
+  "decoded": "\u24b6\u24d1 \u249c circled"
+ },
+ {
+  "text": "tab\tsep\tvalues\t",
+  "ids": [
+   14278,
+   200,
+   88351,
+   200,
+   15737,
+   200
+  ],
+  "decoded": "tab\tsep\tvalues\t"
+ },
+ {
+  "text": "\u3000ideographic space\u3000",
+  "ids": [
+   18524,
+   681,
+   8566,
+   3987,
+   18524
+  ],
+  "decoded": "\u3000ideographic space\u3000"
+ },
+ {
+  "text": "a\u00a0b\u2003c",
+  "ids": [
+   67,
+   2162,
+   68,
+   77469,
+   69
+  ],
+  "decoded": "a\u00a0b\u2003c"
+ },
+ {
+  "text": "\u0661\u0662\u0663 \u0664\u0665\u0666 Arabic-Indic digits",
+  "ids": [
+   63468,
+   76647,
+   127056,
+   223,
+   152,
+   100,
+   152,
+   101,
+   152,
+   102,
+   32121,
+   68353,
+   297,
+   10923
+  ],
+  "decoded": "\u0661\u0662\u0663 \u0664\u0665\u0666 Arabic-Indic digits"
+ },
+ {
+  "text": "\u0661\u0662\u0663\u0664\u0665",
+  "ids": [
+   63468,
+   76647,
+   127056,
+   152,
+   100,
+   152,
+   101
+  ],
+  "decoded": "\u0661\u0662\u0663\u0664\u0665"
+ },
+ {
+  "text": "end with apostrophe'",
+  "ids": [
+   523,
+   418,
+   33924,
+   50400,
+   9
+  ],
+  "decoded": "end with apostrophe'"
+ },
+ {
+  "text": "mix123abc456def",
+  "ids": [
+   115184,
+   6895,
+   32372,
+   18009,
+   3465
+  ],
+  "decoded": "mix123abc456def"
+ },
+ {
+  "text": "ABC123DEF",
+  "ids": [
+   29080,
+   6895,
+   74923
+  ],
+  "decoded": "ABC123DEF"
+ },
+ {
+  "text": "a.b,c;d:e",
+  "ids": [
+   67,
+   6229,
+   24351,
+   29,
+   70,
+   58935
+  ],
+  "decoded": "a.b,c;d:e"
+ },
+ {
+  "text": "foo.bar baz_qux -flag --long-opt $HOME #include <stdio.h> @user .x",
+  "ids": [
+   40897,
+   6229,
+   287,
+   82942,
+   65,
+   403,
+   90,
+   565,
+   25002,
+   3820,
+   9938,
+   15,
+   4203,
+   957,
+   98479,
+   1823,
+   5211,
+   818,
+   21968,
+   5196,
+   32,
+   2390,
+   5265,
+   1204,
+   90
+  ],
+  "decoded": "foo.bar baz_qux -flag --long-opt $HOME #include <stdio.h> @user .x"
+ },
+ {
+  "text": "a.b.c x+y=z e.g. U.S.A. i.e., (a)(b) [c] {d}",
+  "ids": [
+   67,
+   6229,
+   4001,
+   1527,
+   35576,
+   31,
+   92,
+   312,
+   3588,
+   16,
+   628,
+   2396,
+   4584,
+   16,
+   1008,
+   4987,
+   1042,
+   343,
+   67,
+   5796,
+   68,
+   11,
+   764,
+   69,
+   63,
+   680,
+   70,
+   95
+  ],
+  "decoded": "a.b.c x+y=z e.g. U.S.A. i.e., (a)(b) [c] {d}"
+ },
+ {
+  "text": "_private __dunder__ $var1 'quoted' \"dq\" `tick`",
+  "ids": [
+   65,
+   12339,
+   7854,
+   664,
+   4373,
+   848,
+   957,
+   5241,
+   19,
+   905,
+   403,
+   12284,
+   9,
+   582,
+   118713,
+   4,
+   3608,
+   86,
+   1193,
+   66
+  ],
+  "decoded": "_private __dunder__ $var1 'quoted' \"dq\" `tick`"
+ },
+ {
+  "text": "+\u00e9 .\u00e9 \u00e9.x \u00abword\u00bb \u2014dash\u2014 \u00bfqu\u00e9? \u00a1hola!",
+  "ids": [
+   13,
+   619,
+   1204,
+   619,
+   2678,
+   10774,
+   3632,
+   3899,
+   3807,
+   2136,
+   70,
+   1844,
+   965,
+   21075,
+   72010,
+   33,
+   54907,
+   7504,
+   67,
+   3
+  ],
+  "decoded": "+\u00e9 .\u00e9 \u00e9.x \u00abword\u00bb \u2014dash\u2014 \u00bfqu\u00e9? \u00a1hola!"
+ },
+ {
+  "text": " .x  .x\t.x\n.x",
+  "ids": [
+   1204,
+   90,
+   223,
+   1204,
+   90,
+   200,
+   10774,
+   201,
+   10774
+  ],
+  "decoded": " .x  .x\t.x\n.x"
+ },
+ {
+  "text": "\u0001b \u0001 \u0001. \u0001\u0301 \u0301x x\u0301y",
+  "ids": [
+   192,
+   68,
+   223,
+   192,
+   223,
+   192,
+   16,
+   223,
+   192,
+   17793,
+   223,
+   17793,
+   90,
+   1527,
+   17793,
+   91
+  ],
+  "decoded": "\u0001b \u0001 \u0001. \u0001\u0301 \u0301x x\u0301y"
+ },
+ {
+  "text": "\tword \u00a0word \u2003word \u3000word",
+  "ids": [
+   200,
+   3899,
+   223,
+   2162,
+   3899,
+   223,
+   77469,
+   3899,
+   223,
+   18524,
+   3899
+  ],
+  "decoded": "\tword \u00a0word \u2003word \u3000word"
+ },
+ {
+  "text": "<\uff5cDSML\uff5c invoke name=\"get_weather\">\n<\uff5cDSML\uff5c parameter name=\"city\" string=\"true\">Paris</\uff5cDSML\uff5c parameter>",
+  "ids": [
+   30,
+   128825,
+   34756,
+   2329,
+   1281,
+   1133,
+   65,
+   50219,
+   3816,
+   30,
+   128825,
+   10767,
+   2329,
+   1281,
+   37399,
+   4,
+   3418,
+   1281,
+   11476,
+   3320,
+   51119,
+   1718,
+   128825,
+   10767,
+   32
+  ],
+  "decoded": "<\uff5cDSML\uff5c invoke name=\"get_weather\">\n<\uff5cDSML\uff5c parameter name=\"city\" string=\"true\">Paris</\uff5cDSML\uff5c parameter>"
+ },
+ {
+  "text": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>hi<\uff5cAssistant\uff5c><think>ok</think>done<\uff5cend\u2581of\u2581sentence\uff5c>",
+  "ids": [
+   0,
+   128803,
+   6366,
+   128804,
+   128821,
+   633,
+   128822,
+   44629,
+   1
+  ],
+  "decoded": "<\uff5cbegin\u2581of\u2581sentence\uff5c><\uff5cUser\uff5c>hi<\uff5cAssistant\uff5c><think>ok</think>done<\uff5cend\u2581of\u2581sentence\uff5c>"
+ },
+ {
+  "text": "Reasoning Effort: 75 (range 1-100, higher means more reasoning)",
+  "ids": [
+   77666,
+   288,
+   9504,
+   482,
+   28,
+   223,
+   2402,
+   343,
+   16801,
+   223,
+   19,
+   15,
+   1457,
+   14,
+   4077,
+   3189,
+   850,
+   22805,
+   11
+  ],
+  "decoded": "Reasoning Effort: 75 (range 1-100, higher means more reasoning)"
+ },
+ {
+  "text": "!!\n\n?? \r\n!\r\n. ;\n",
+  "ids": [
+   30584,
+   8811,
+   223,
+   204,
+   201,
+   3,
+   204,
+   201,
+   16,
+   19773
+  ],
+  "decoded": "!!\n\n?? \r\n!\r\n. ;\n"
+ },
+ {
+  "text": "x \n y  \n\n z   \r\n w",
+  "ids": [
+   90,
+   539,
+   383,
+   6776,
+   961,
+   361,
+   204,
+   201,
+   281
+  ],
+  "decoded": "x \n y  \n\n z   \r\n w"
+ },
+ {
+  "text": "na\u00efve caf\u00e9 r\u00e9sum\u00e9 \u00c6\u00d8\u00c5 \u00df \u1e9e",
+  "ids": [
+   2720,
+   91223,
+   57664,
+   21538,
+   90902,
+   116256,
+   45528,
+   21760,
+   1067,
+   256,
+   223,
+   5006,
+   255
+  ],
+  "decoded": "na\u00efve caf\u00e9 r\u00e9sum\u00e9 \u00c6\u00d8\u00c5 \u00df \u1e9e"
+ },
+ {
+  "text": "\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac \u05e2\u05d1\u05e8\u05d9\u05ea \u0939\u093f\u0928\u094d\u0926\u0940 \u0ba4\u0bae\u0bbf\u0bb4\u0bcd \u10e5\u10d0\u10e0\u10d7\u10e3\u10da\u10d8 \ud55c\uad6d\uc5b4",
+  "ids": [
+   40435,
+   43595,
+   20975,
+   6166,
+   15773,
+   8170,
+   17278,
+   112789,
+   8714,
+   24662,
+   103914,
+   3149,
+   10416,
+   101,
+   69416,
+   248,
+   119422,
+   51345,
+   9227
+  ],
+  "decoded": "\u0395\u03bb\u03bb\u03b7\u03bd\u03b9\u03ba\u03ac \u05e2\u05d1\u05e8\u05d9\u05ea \u0939\u093f\u0928\u094d\u0926\u0940 \u0ba4\u0bae\u0bbf\u0bb4\u0bcd \u10e5\u10d0\u10e0\u10d7\u10e3\u10da\u10d8 \ud55c\uad6d\uc5b4"
+ },
+ {
+  "text": "abc\uff11\uff12\uff13\uff44\uff45\uff46\u3000\uff21\uff22\uff23",
+  "ids": [
+   32372,
+   127167,
+   25081,
+   5879,
+   229,
+   102935,
+   5879,
+   231,
+   18524,
+   65503,
+   102530,
+   78665
+  ],
+  "decoded": "abc\uff11\uff12\uff13\uff44\uff45\uff46\u3000\uff21\uff22\uff23"
+ },
+ {
+  "text": "price: $12.50, 15% off; 3\u00d74=12 \u2192 \u221e \u2260 \u2248",
+  "ids": [
+   18785,
+   28,
+   957,
+   736,
+   16,
+   1328,
+   14,
+   223,
+   856,
+   7,
+   1375,
+   29,
+   223,
+   21,
+   4792,
+   22,
+   31,
+   736,
+   6787,
+   58310,
+   63014,
+   35015
+  ],
+  "decoded": "price: $12.50, 15% off; 3\u00d74=12 \u2192 \u221e \u2260 \u2248"
+ },
+ {
+  "text": "json {\"a\": [1, 2, {\"b\": null}], \"c\": \"d\\n\"}",
+  "ids": [
+   14479,
+   28612,
+   67,
+   3362,
+   764,
+   19,
+   14,
+   223,
+   20,
+   14,
+   28612,
+   68,
+   3362,
+   5100,
+   95,
+   3031,
+   582,
+   69,
+   3362,
+   582,
+   70,
+   5809,
+   62773
+  ],
+  "decoded": "json {\"a\": [1, 2, {\"b\": null}], \"c\": \"d\\n\"}"
+ },
+ {
+  "text": "path/to/file.py:42:7: error: name 'x' is not defined",
+  "ids": [
+   9860,
+   89215,
+   82511,
+   23042,
+   28,
+   3180,
+   28,
+   25,
+   28,
+   5610,
+   28,
+   2329,
+   905,
+   90,
+   9,
+   344,
+   554,
+   6428
+  ],
+  "decoded": "path/to/file.py:42:7: error: name 'x' is not defined"
+ },
+ {
+  "text": "Hello",
+  "ids": [
+   19923
+  ],
+  "decoded": "Hello"
+ },
+ {
+  "text": "don't I'M you'RE",
+  "ids": [
+   20385,
+   1664,
+   342,
+   125845,
+   440,
+   9,
+   3827
+  ],
+  "decoded": "don't I'M you'RE"
+ },
+ {
+  "text": " \n\n\t ",
+  "ids": [
+   1004,
+   35749
+  ],
+  "decoded": " \n\n\t "
+ },
+ {
+  "text": "a  b",
+  "ids": [
+   67,
+   223,
+   291
+  ],
+  "decoded": "a  b"
+ },
+ {
+  "text": "def f(x):\n    return x + 1",
+  "ids": [
+   3465,
+   285,
+   4042,
+   3395,
+   361,
+   1354,
+   1527,
+   940,
+   223,
+   19
+  ],
+  "decoded": "def f(x):\n    return x + 1"
+ },
+ {
+  "text": "price 12345 end",
+  "ids": [
+   18785,
+   223,
+   6895,
+   1883,
+   1522
+  ],
+  "decoded": "price 12345 end"
+ },
+ {
+  "text": "hi \ud83d\ude00",
+  "ids": [
+   6366,
+   53769,
+   225
+  ],
+  "decoded": "hi \ud83d\ude00"
+ },
+ {
+  "text": "\u4f60\u597d",
+  "ids": [
+   30594
+  ],
+  "decoded": "\u4f60\u597d"
+ },
+ {
+  "text": "\u3042\u30a2A",
+  "ids": [
+   5947,
+   10194,
+   35
+  ],
+  "decoded": "\u3042\u30a2A"
+ },
+ {
+  "text": "line1\r\nline2",
+  "ids": [
+   1836,
+   19,
+   204,
+   201,
+   1836,
+   20
+  ],
+  "decoded": "line1\r\nline2"
+ },
+ {
+  "text": "<think></think>",
+  "ids": [
+   128821,
+   128822
+  ],
+  "decoded": "<think></think>"
+ },
+ {
+  "text": "  spaces   end",
+  "ids": [
+   223,
+   13564,
+   262,
+   1522
+  ],
+  "decoded": "  spaces   end"
+ },
+ {
+  "text": "symbol: (a+b)*c",
+  "ids": [
+   67297,
+   28,
+   343,
+   67,
+   25846,
+   10563,
+   69
+  ],
+  "decoded": "symbol: (a+b)*c"
+ }
+]

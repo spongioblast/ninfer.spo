@@ -90,6 +90,7 @@ void cuda_check(cudaError_t err, const char* expr, const char* file, int line) {
     const char* name = cudaGetErrorName(err);
     const char* text = cudaGetErrorString(err);
     std::fprintf(stderr, "%s:%d: CUDA_CHECK(%s) failed: %s: %s\n", file, line, expr, name, text);
+    std::fflush(stderr);
     // Sleep or a device reset drops the context. Throw so the engine can finish held
     // requests and stop. Other CUDA failures still abort.
     if (context_lost(err)) {

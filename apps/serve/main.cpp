@@ -15,12 +15,17 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -29,6 +34,47 @@ std::atomic<ninfer::serve::HttpServer*> g_server{nullptr};
 void handle_signal(int) {
     ninfer::serve::HttpServer* server = g_server.load();
     if (server != nullptr) { server->stop(); }
+}
+
+void handle_fatal_signal(int sig) {
+    std::fprintf(stderr, "ninfer-spo: fatal signal %d\n", sig);
+    std::fflush(stderr);
+    std::_Exit(128 + sig);
+}
+
+#ifdef _WIN32
+LONG WINAPI handle_unhandled_seh(EXCEPTION_POINTERS* ep) {
+    const DWORD code = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : 0;
+    void* addr = ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionAddress : nullptr;
+    HMODULE mod = nullptr;
+    char path[MAX_PATH] = "unknown";
+    std::uintptr_t rva = 0;
+    if (addr && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   reinterpret_cast<LPCSTR>(addr), &mod)) {
+        GetModuleFileNameA(mod, path, MAX_PATH);
+        rva = reinterpret_cast<std::uintptr_t>(addr) - reinterpret_cast<std::uintptr_t>(mod);
+    }
+    std::fprintf(stderr, "ninfer-spo: UNHANDLED SEH code=0x%08lX addr=%p mod=%s+0x%llx\n",
+                 static_cast<unsigned long>(code), addr, path, static_cast<unsigned long long>(rva));
+    std::fflush(stderr);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
+
+void handle_terminate() {
+    std::fprintf(stderr, "ninfer-spo: std::terminate called");
+    if (const std::exception_ptr current = std::current_exception()) {
+        try {
+            std::rethrow_exception(current);
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, ": %s", error.what());
+        } catch (...) {
+            std::fprintf(stderr, ": unknown exception");
+        }
+    }
+    std::fprintf(stderr, "\n");
+    std::fflush(stderr);
+    std::abort();
 }
 
 } // namespace
@@ -51,6 +97,13 @@ int ninfer::serve::run_serve_main(int argc, char** argv) {
     }
     const ninfer::ConsoleOutputCodePage console_code_page;
     const ninfer::ProcessTimerResolution timer_resolution;
+    std::set_terminate(handle_terminate);
+    std::signal(SIGABRT, handle_fatal_signal);
+    std::signal(SIGSEGV, handle_fatal_signal);
+    std::signal(SIGILL, handle_fatal_signal);
+#ifdef _WIN32
+    SetUnhandledExceptionFilter(handle_unhandled_seh);
+#endif
     ninfer::apply_runtime_switch_flags(options.runtime_switches);
     ninfer::product::apply_host_tuning(options.host_residency, options.device);
     ninfer::product::LoggingRuntime logging(

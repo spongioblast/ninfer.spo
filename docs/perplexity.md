@@ -20,7 +20,9 @@ ninfer-spo perplexity <artifact> \
 ```
 
 The default evaluation uses a 4,096-token context and a 2,048-token stride. Use `--context` and
-`--stride` to change that protocol, or score one UTF-8 file with `--text FILE`. The available Main
+`--stride` to change that protocol, or score one UTF-8 file with `--text FILE`. `--ids FILE` scores
+raw little-endian `int32` token ids without tokenizing; `--ids DIR` scores every `.i32` file in the
+directory as its own stream, in file-name order (one stream per reference case). The available Main
 KV representations are `bf16`, `int8`, `fp8`, `nvfp4`, and `k8v4`.
 
 ```bash
@@ -87,8 +89,8 @@ and prefill signature alongside the workload and numerical results.
 `--dump-topk FILE` also writes, for every scored position, the 64 most likely next-token ids and
 their log-softmax log-probabilities. Two dumps from the same corpus, context and stride line up
 position by position, so a quantized artifact can be compared with its BF16 reference by
-KL divergence and top-1 agreement without storing full logits. Only Gemma 4 artifacts support it
-today; other families reject the option.
+KL divergence and top-1 agreement without storing full logits. Gemma 4 and DeepSeek-V4.1 artifacts
+support it; other families reject the option.
 
 The file is little-endian: the 8 bytes `NTOPK001`, a `u32` k (64), a `u32` 0, then per scored
 position k `i32` ids (most likely first) followed by k `f32` log-probabilities. Positions follow

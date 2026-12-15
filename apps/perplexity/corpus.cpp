@@ -2,7 +2,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <stdexcept>
 #include <string_view>
@@ -177,6 +179,43 @@ CorpusSelection load_custom_text(const std::filesystem::path& path) {
                                           .domain = "custom",
                                           .path   = result.source,
                                           .text   = std::move(text)});
+    return result;
+}
+
+CorpusSelection load_token_ids(const std::filesystem::path& path) {
+    std::vector<std::filesystem::path> files;
+    if (std::filesystem::is_directory(path)) {
+        for (const auto& entry : std::filesystem::directory_iterator(path)) {
+            if (entry.is_regular_file() && entry.path().extension() == ".i32") {
+                files.push_back(entry.path());
+            }
+        }
+        std::sort(files.begin(), files.end());
+        if (files.empty()) { throw std::runtime_error("no .i32 files in " + path.string()); }
+    } else {
+        files.push_back(path);
+    }
+    CorpusSelection result;
+    result.corpus_id = "ids-" + path.filename().string();
+    result.mode      = "ids";
+    result.source    = std::filesystem::absolute(path).lexically_normal();
+    for (const std::filesystem::path& file : files) {
+        const std::string bytes = read_bytes(file);
+        if (bytes.size() % sizeof(std::int32_t) != 0) {
+            throw std::runtime_error("token id file is not whole int32 values: " + file.string());
+        }
+        std::vector<std::int32_t> ids(bytes.size() / sizeof(std::int32_t));
+        std::memcpy(ids.data(), bytes.data(), bytes.size());
+        for (const std::int32_t id : ids) {
+            if (id < 0) {
+                throw std::runtime_error("token id file has a negative id: " + file.string());
+            }
+        }
+        result.streams.push_back(CorpusStream{.id        = file.filename().string(),
+                                              .domain    = "ids",
+                                              .path      = std::filesystem::absolute(file),
+                                              .token_ids = std::move(ids)});
+    }
     return result;
 }
 

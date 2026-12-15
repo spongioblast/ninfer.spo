@@ -18,6 +18,12 @@ enum class QType : std::uint16_t {
     NVFP4               = 7,
     FP8_E4M3FN_ROW_BF16 = 8,
     FP8_E4M3FN          = 9,
+    // E2M1 codes, element 2i in the low nibble; one UE8M0 scale per 32 K-axis elements.
+    MXFP4               = 11,
+    // E4M3FN codes with UE8M0 scales, per 32x32 block or per 32 K-axis elements.
+    MXFP8               = 12,
+    // Engram rows: K E4M3FN codes followed by K/32 UE8M0 scales, row after row.
+    FP8_ENGRAM          = 13,
 };
 
 enum class QuantLayout : std::uint16_t {
@@ -26,6 +32,15 @@ enum class QuantLayout : std::uint16_t {
     BlockScaleK16M128x4       = 2,
     RowScale                  = 3,
     ExpertBlockScaleK16M128x4 = 4,
+    // [N,K] or an expert bank [E,N,K]: row-major codes, then row-major scales. A bank stores
+    // each expert as one 4 KiB-aligned slab so it can move or be read in place on its own.
+    BlockScaleK32RowMajor     = 5,
+    // [N,K] MXFP8: row-major codes, then a row-major [N/32, K/32] scale grid.
+    BlockScale32x32           = 6,
+    // Device image of BlockScaleK32RowMajor for the SM120 block-scaled MMA. Never stored.
+    BlockScaleK32M128x2       = 7,
+    // [rows,K] FP8_ENGRAM: each row is its K codes then its K/32 scales.
+    RowInterleavedK32         = 8,
 };
 
 struct Weight {

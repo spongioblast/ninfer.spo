@@ -32,6 +32,8 @@ struct Options {
 
     KvCacheStorage kv_cache = KvCacheStorage::BFloat16;
     SpeculativeOptions speculative;
+    ExpertPlacement experts = ExpertPlacement::Gpu;
+    DeepSeekOptions deepseek;
     bool enable_vision  = false;
     bool use_cuda_graph = true;
     HostResidencyOptions host_residency;

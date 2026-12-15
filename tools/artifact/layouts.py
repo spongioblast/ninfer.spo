@@ -16,7 +16,9 @@ from typing import Sequence
 
 from .formats import (
     DirectFormat,
+    EngramFormat,
     Fp8RowFormat,
+    MxFormat,
     Nvfp4Format,
     NumericFormat,
     QuantFormat,
@@ -24,6 +26,7 @@ from .formats import (
 )
 
 PLANE_ALIGNMENT = 256
+SLAB_ALIGNMENT = 4096
 K_ALIGNMENT = 128
 
 
@@ -77,6 +80,22 @@ class RowScaleGeometry:
     payload_bytes: int
 
 
+@dataclass(frozen=True, slots=True)
+class K32RowGeometry:
+    """[N,K] or an expert bank [E,N,K]; for a bank the planes describe one expert's slab."""
+
+    experts: int
+    n: int
+    k: int
+    code_row_bytes: int
+    scale_row_bytes: int
+    code_plane_bytes: int
+    scale_plane_offset: int
+    scale_plane_bytes: int
+    expert_stride: int
+    payload_bytes: int
+
+
 CONTIGUOUS_LE_V1 = Layout("contiguous_le_v1", 256, frozenset(("bf16", "fp32", "int32")))
 ROW_SPLIT_K128_V1 = Layout(
     "row_split_k128_v1",
@@ -93,6 +112,21 @@ ROW_SCALE_V1 = Layout(
     256,
     frozenset(("fp8_e4m3fn_row_bf16",)),
 )
+BLOCK_SCALE_K32_ROW_V1 = Layout(
+    "block_scale_k32_row_v1",
+    SLAB_ALIGNMENT,
+    frozenset(("mxfp4_e2m1_ue8m0", "mxfp8_e4m3_ue8m0")),
+)
+BLOCK_SCALE_32X32_V1 = Layout(
+    "block_scale_32x32_v1",
+    256,
+    frozenset(("mxfp8_e4m3_ue8m0",)),
+)
+ROW_INTERLEAVED_K32_V1 = Layout(
+    "row_interleaved_k32_v1",
+    256,
+    frozenset(("fp8_engram_e4m3_ue8m0",)),
+)
 
 LAYOUTS = MappingProxyType(
     {
@@ -102,6 +136,9 @@ LAYOUTS = MappingProxyType(
             ROW_SPLIT_K128_V1,
             BLOCK_SCALE_K16_M128X4_V1,
             ROW_SCALE_V1,
+            BLOCK_SCALE_K32_ROW_V1,
+            BLOCK_SCALE_32X32_V1,
+            ROW_INTERLEAVED_K32_V1,
         )
     }
 )
@@ -246,6 +283,71 @@ def row_scale_geometry(
     )
 
 
+def k32_row_geometry(format: str | MxFormat, shape: Sequence[int]) -> K32RowGeometry:
+    spec = _format(format)
+    if not isinstance(spec, MxFormat):
+        raise ValueError("block_scale_k32_row_v1 requires MXFP4 or MXFP8")
+    dims = _shape(shape)
+    if len(dims) not in (2, 3):
+        raise ValueError("block_scale_k32_row_v1 requires [N,K] or [E,N,K]")
+    experts = dims[0] if len(dims) == 3 else 1
+    n, k = dims[-2], dims[-1]
+    if k % 32 != 0:
+        raise ValueError("block_scale_k32_row_v1 requires K divisible by 32")
+    code_row_bytes = k * spec.code_bits // 8
+    scale_row_bytes = k // 32
+    code_plane_bytes = n * code_row_bytes
+    scale_plane_bytes = n * scale_row_bytes
+    if len(dims) == 2:
+        scale_plane_offset = align_up(code_plane_bytes, PLANE_ALIGNMENT)
+        expert_stride = 0
+        payload_bytes = scale_plane_offset + scale_plane_bytes
+    else:
+        scale_plane_offset = align_up(code_plane_bytes, SLAB_ALIGNMENT)
+        expert_stride = align_up(scale_plane_offset + scale_plane_bytes, SLAB_ALIGNMENT)
+        payload_bytes = experts * expert_stride
+    return K32RowGeometry(
+        experts=experts,
+        n=n,
+        k=k,
+        code_row_bytes=code_row_bytes,
+        scale_row_bytes=scale_row_bytes,
+        code_plane_bytes=code_plane_bytes,
+        scale_plane_offset=scale_plane_offset,
+        scale_plane_bytes=scale_plane_bytes,
+        expert_stride=expert_stride,
+        payload_bytes=payload_bytes,
+    )
+
+
+def block_32x32_geometry(format: str | MxFormat, shape: Sequence[int]) -> RowScaleGeometry:
+    """MXFP8 [N,K]: codes, then the [N/32, K/32] UE8M0 grid at the next 256-byte boundary."""
+
+    spec = _format(format)
+    if not isinstance(spec, MxFormat) or spec.code_bits != 8:
+        raise ValueError("block_scale_32x32_v1 requires MXFP8")
+    n, k = _shape(shape, rank=2)
+    if n % 32 != 0 or k % 32 != 0:
+        raise ValueError("block_scale_32x32_v1 requires N and K divisible by 32")
+    code_plane_bytes = n * k
+    scale_plane_offset = align_up(code_plane_bytes, PLANE_ALIGNMENT)
+    scale_plane_bytes = (n // 32) * (k // 32)
+    return RowScaleGeometry(
+        n=n,
+        k=k,
+        code_plane_bytes=code_plane_bytes,
+        scale_plane_offset=scale_plane_offset,
+        scale_plane_bytes=scale_plane_bytes,
+        payload_bytes=scale_plane_offset + scale_plane_bytes,
+    )
+
+
+def engram_row_bytes(k: int) -> int:
+    if k <= 0 or k % 32 != 0:
+        raise ValueError("row_interleaved_k32_v1 requires K divisible by 32")
+    return k + k // 32
+
+
 def encoded_size(
     layout: str | Layout,
     format: str | NumericFormat,
@@ -276,4 +378,13 @@ def encoded_size(
         if not isinstance(numeric_spec, Fp8RowFormat):
             raise ValueError("row_scale_v1 requires a row-scaled FP8 format")
         return row_scale_geometry(numeric_spec, shape).payload_bytes
+    if layout_spec is BLOCK_SCALE_K32_ROW_V1:
+        return k32_row_geometry(numeric_spec, shape).payload_bytes
+    if layout_spec is BLOCK_SCALE_32X32_V1:
+        return block_32x32_geometry(numeric_spec, shape).payload_bytes
+    if layout_spec is ROW_INTERLEAVED_K32_V1:
+        if not isinstance(numeric_spec, EngramFormat):
+            raise ValueError("row_interleaved_k32_v1 requires FP8_ENGRAM")
+        rows, k = _shape(shape, rank=2)
+        return rows * engram_row_bytes(k)
     raise ValueError(f"unsupported tensor layout: {layout_spec.name!r}")

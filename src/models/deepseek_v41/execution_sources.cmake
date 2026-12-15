@@ -1,0 +1,5 @@
+foreach(deepseek_part kernels/core kernels/attention engram execution vision)
+  if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/${deepseek_part}/sources.cmake")
+    include("${CMAKE_CURRENT_LIST_DIR}/${deepseek_part}/sources.cmake")
+  endif()
+endforeach()

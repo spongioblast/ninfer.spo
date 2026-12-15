@@ -72,8 +72,14 @@ void log_if_set(const RuntimeSwitches& switches) {
                        !switches.prefill_graph_audit && !switches.prefill_graphs_forced_off &&
                        !switches.prefill_graph_memlog && switches.decode_wait.empty() &&
                        !switches.wake_margin_us && switches.round_stats == 0 &&
+                       switches.ds41_profile == 0 && switches.ds41_dump.empty() &&
+                       !switches.ds41_draft_every_round && switches.ds41_decode_swaps == 2 &&
+                       switches.ds41_swap_policy == "counts" && switches.ds41_prefill_lift == 64 &&
                        switches.expert_vram_gib == 0 && switches.expert_profile.empty() &&
-                       switches.expert_cpu_threads == 0 && switches.expert_adapt &&
+                       switches.expert_cpu_threads == 0 && switches.expert_vram_mib == 0 &&
+                       switches.expert_placement.empty() && switches.engram_residency.empty() &&
+                       switches.engram_cache_mib == 0 && switches.drafter.empty() &&
+                       switches.expert_adapt &&
                        switches.routing_dump.empty() && switches.draft_trace.empty() &&
                        !switches.mtp_batch_graphs_off;
     if (quiet) { return; }
@@ -112,6 +118,18 @@ void log_if_set(const RuntimeSwitches& switches) {
         std::fprintf(stderr, " wake_margin_us=%d", *switches.wake_margin_us);
     }
     if (switches.round_stats != 0) { std::fprintf(stderr, " round_stats=%d", switches.round_stats); }
+    if (switches.ds41_profile != 0) { std::fprintf(stderr, " ds41_profile=%d", switches.ds41_profile); }
+    if (!switches.ds41_dump.empty()) { std::fprintf(stderr, " ds41_dump=%s", switches.ds41_dump.c_str()); }
+    if (switches.ds41_draft_every_round) { std::fprintf(stderr, " ds41_draft_every_round"); }
+    if (switches.ds41_decode_swaps != 2) {
+        std::fprintf(stderr, " ds41_decode_swaps=%d", switches.ds41_decode_swaps);
+    }
+    if (switches.ds41_swap_policy != "counts") {
+        std::fprintf(stderr, " ds41_swap_policy=%s", switches.ds41_swap_policy.c_str());
+    }
+    if (switches.ds41_prefill_lift != 64) {
+        std::fprintf(stderr, " ds41_prefill_lift=%d", switches.ds41_prefill_lift);
+    }
     if (switches.q4_exact_prefill) { std::fprintf(stderr, " q4_exact_prefill=1"); }
     if (switches.expert_vram_gib != 0) {
         std::fprintf(stderr, " expert_vram_gib=%d", switches.expert_vram_gib);
@@ -121,6 +139,21 @@ void log_if_set(const RuntimeSwitches& switches) {
     }
     if (switches.expert_cpu_threads != 0) {
         std::fprintf(stderr, " expert_cpu_threads=%d", switches.expert_cpu_threads);
+    }
+    if (switches.expert_vram_mib != 0) {
+        std::fprintf(stderr, " expert_vram_mib=%d", switches.expert_vram_mib);
+    }
+    if (!switches.expert_placement.empty()) {
+        std::fprintf(stderr, " expert_placement=%s", switches.expert_placement.c_str());
+    }
+    if (!switches.engram_residency.empty()) {
+        std::fprintf(stderr, " engram_residency=%s", switches.engram_residency.c_str());
+    }
+    if (switches.engram_cache_mib != 0) {
+        std::fprintf(stderr, " engram_cache_mib=%d", switches.engram_cache_mib);
+    }
+    if (!switches.drafter.empty()) {
+        std::fprintf(stderr, " drafter=%s", switches.drafter.c_str());
     }
     if (!switches.expert_adapt) { std::fprintf(stderr, " expert_adapt=off"); }
     if (!switches.routing_dump.empty()) {
@@ -166,6 +199,19 @@ RuntimeSwitches& mutable_switches() {
         }
         const int stats = env_int("NINFER_DEBUG_ROUND_STATS", 0);
         out.round_stats = stats < 0 ? 0 : (stats > 10000 ? 10000 : stats);
+        const int ds41 = env_int("NINFER_DEBUG_DS41_PROFILE", 0);
+        out.ds41_profile = ds41 < 0 ? 0 : (ds41 > 10000 ? 10000 : ds41);
+        out.ds41_dump    = env_string("NINFER_DEBUG_DS41_DUMP");
+        out.ds41_draft_every_round = env_flag("NINFER_DEBUG_DS41_DRAFT_EVERY_ROUND");
+        const int decode_swaps = env_int("NINFER_DS41_DECODE_SWAPS", 2);
+        out.ds41_decode_swaps = decode_swaps < 0 ? 0 : (decode_swaps > 64 ? 64 : decode_swaps);
+        const std::string swap_policy = env_string("NINFER_DS41_SWAP_POLICY");
+        out.ds41_swap_policy = swap_policy == "slru" ? "slru" : "counts";
+        if (!swap_policy.empty() && swap_policy != "counts" && swap_policy != "slru") {
+            warn_ignored("NINFER_DS41_SWAP_POLICY", swap_policy.c_str());
+        }
+        const int prefill_lift = env_int("NINFER_DS41_PREFILL_LIFT", 64);
+        out.ds41_prefill_lift = prefill_lift < 0 ? 0 : (prefill_lift > 256 ? 256 : prefill_lift);
         out.q4_exact_prefill = env_present("NINFER_Q4_EXACT");
         if (env_present("NINFER_EXPERT_VRAM_GIB")) {
             const int gib = env_int("NINFER_EXPERT_VRAM_GIB", 0);
@@ -174,8 +220,24 @@ RuntimeSwitches& mutable_switches() {
         out.expert_profile = env_string("NINFER_EXPERT_PROFILE");
         if (env_present("NINFER_EXPERT_CPU_THREADS")) {
             const int workers = env_int("NINFER_EXPERT_CPU_THREADS", 8);
-            out.expert_cpu_threads = workers < 1 ? 8 : (workers > 32 ? 32 : workers);
+            out.expert_cpu_threads = workers < 1 ? 8 : (workers > 256 ? 256 : workers);
         }
+        if (env_present("NINFER_EXPERT_VRAM_MIB")) {
+            const int mib = env_int("NINFER_EXPERT_VRAM_MIB", 0);
+            out.expert_vram_mib = mib < 0 ? 0 : mib;
+        }
+        out.expert_placement = env_string("NINFER_EXPERT_PLACEMENT");
+        const std::string engram = env_string("NINFER_ENGRAM_RESIDENCY");
+        if (engram == "ram" || engram == "disk") {
+            out.engram_residency = engram;
+        } else if (!engram.empty()) {
+            warn_ignored("NINFER_ENGRAM_RESIDENCY", engram.c_str());
+        }
+        if (env_present("NINFER_ENGRAM_CACHE_MIB")) {
+            const int mib = env_int("NINFER_ENGRAM_CACHE_MIB", 0);
+            out.engram_cache_mib = mib < 0 ? 0 : mib;
+        }
+        out.drafter = env_string("NINFER_DRAFTER");
         if (env_string("NINFER_EXPERT_ADAPT") == "0") { out.expert_adapt = false; }
         out.routing_dump = env_string("NINFER_ROUTING_DUMP");
         out.draft_trace  = env_string("NINFER_DRAFT_TRACE");
@@ -215,6 +277,12 @@ void apply_runtime_switch_flags(const RuntimeSwitchFlags& flags) {
     if (flags.prefill_graphs_off) { out.prefill_graphs_forced_off = *flags.prefill_graphs_off; }
     if (flags.expert_vram_gib) { out.expert_vram_gib = *flags.expert_vram_gib; }
     if (flags.expert_profile) { out.expert_profile = *flags.expert_profile; }
+    if (flags.expert_vram_mib) { out.expert_vram_mib = *flags.expert_vram_mib; }
+    if (flags.expert_placement) { out.expert_placement = *flags.expert_placement; }
+    if (flags.expert_cpu_threads) { out.expert_cpu_threads = *flags.expert_cpu_threads; }
+    if (flags.engram_residency) { out.engram_residency = *flags.engram_residency; }
+    if (flags.engram_cache_mib) { out.engram_cache_mib = *flags.engram_cache_mib; }
+    if (flags.drafter) { out.drafter = *flags.drafter; }
 }
 
 } // namespace ninfer

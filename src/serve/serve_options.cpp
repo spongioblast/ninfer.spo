@@ -128,7 +128,9 @@ std::string serve_usage_text(const char* argv0) {
            "[--device-state-slots N] [--host-context-mib N] "
            "[--request-log-jsonl FILE] "
            "[--response-store-max-records N] [--response-store-max-mib N] "
-           "[--kv-dtype bf16|int8|fp8|nvfp4|k8v4] [--spec mtp|dflash|dflash2 --draft-tokens auto|N] "
+           "[--kv-dtype bf16|int8|fp8|nvfp4|k8v4] [--experts gpu|hybrid] [--spec mtp|dspark|dflash|dflash2 --draft-tokens auto|N] "
+           "[--expert-vram-mib N] [--expert-placement FILE] [--expert-cpu-threads N] "
+           "[--engram-residency ram|disk] [--engram-cache-mib N] [--drafter FILE] "
            "[--default-max-tokens N] [--default-thinking-budget N] "
            "[--capture-path DIR] [--capture-sites prompt_last,completion_last] "
            "[--steering-pack PATH] [--vision] [--no-cuda-graph] [--no-prefix-reuse] "
@@ -181,8 +183,8 @@ std::string serve_usage_text(const char* argv0) {
            "server flags and request fields override individual values.\n"
            "       --greedy forces temperature 0 (exact argmax).\n"
            "       --draft-confidence is 0 or a value in (0, 1). For --spec mtp --draft-tokens auto "
-           "it defaults to 0.25; 0 turns confidence windows off. It is rejected with a fixed "
-           "--draft-tokens. The gate needs CUDA graphs: --no-cuda-graph, or "
+           "it defaults to 0.25; 0 turns confidence windows off. An explicit value also cuts a "
+           "fixed --draft-tokens count. The Flash-Next gate needs CUDA graphs: --no-cuda-graph, or "
            "NINFER_MTP_BATCH_GRAPHS=0 for a batch larger than one, leaves rounds on the "
            "statistics window.\n"
            "       --draft-window (7..15) is the widest Flash-Next adaptive MTP window for a lone "
@@ -318,6 +320,44 @@ ServeOptions parse_serve_options(int argc, char** argv) {
             options.device = parse_nonnegative_int(require_value("--device"), "device");
         } else if (arg == "--kv-dtype") {
             options.kv_cache = parse_kv_dtype(require_value("--kv-dtype"));
+        } else if (arg == "--experts") {
+            const std::string choice = require_value("--experts");
+            if (choice == "gpu") {
+                options.experts = ExpertPlacement::Gpu;
+            } else if (choice == "hybrid") {
+                options.experts = ExpertPlacement::Hybrid;
+            } else {
+                throw std::invalid_argument("--experts must be gpu or hybrid");
+            }
+        } else if (arg == "--expert-vram-mib") {
+            const int mib = parse_nonnegative_int(require_value("--expert-vram-mib"), "expert-vram-mib");
+            options.deepseek.expert_vram_mib = static_cast<std::uint32_t>(mib);
+            if (mib > 0) { options.runtime_switches.expert_vram_mib = mib; }
+        } else if (arg == "--expert-placement") {
+            options.deepseek.expert_placement = require_value("--expert-placement");
+            options.runtime_switches.expert_placement = options.deepseek.expert_placement.string();
+        } else if (arg == "--expert-cpu-threads") {
+            const int workers =
+                parse_nonnegative_int(require_value("--expert-cpu-threads"), "expert-cpu-threads");
+            options.deepseek.expert_cpu_threads = workers;
+            if (workers > 0) { options.runtime_switches.expert_cpu_threads = workers; }
+        } else if (arg == "--engram-residency") {
+            const std::string choice = require_value("--engram-residency");
+            if (choice == "ram") {
+                options.deepseek.engram = EngramResidency::Ram;
+            } else if (choice == "disk") {
+                options.deepseek.engram = EngramResidency::Disk;
+            } else {
+                throw std::invalid_argument("--engram-residency must be ram or disk");
+            }
+            options.runtime_switches.engram_residency = choice;
+        } else if (arg == "--engram-cache-mib") {
+            const int mib = parse_nonnegative_int(require_value("--engram-cache-mib"), "engram-cache-mib");
+            options.deepseek.engram_cache_mib = static_cast<std::uint32_t>(mib);
+            if (mib > 0) { options.runtime_switches.engram_cache_mib = mib; }
+        } else if (arg == "--drafter") {
+            options.deepseek.drafter = require_value("--drafter");
+            options.runtime_switches.drafter = options.deepseek.drafter.string();
         } else if (arg == "--spec") {
             options.speculative.backend =
                 product::parse_speculative_backend(require_value("--spec"));

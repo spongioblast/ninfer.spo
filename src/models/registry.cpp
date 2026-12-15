@@ -18,6 +18,9 @@ Architecture resolve_architecture(std::string_view architecture, std::string_vie
     if (architecture == "Gemma4ForCausalLM" && model_type == "gemma4_text") {
         return Architecture::Gemma4;
     }
+    if (architecture == "DeepseekV41ForCausalLM" && model_type == "deepseek_v41") {
+        return Architecture::DeepSeekV41;
+    }
     throw std::invalid_argument("unsupported architecture/config pair " +
                                 std::string(architecture) + "/" + std::string(model_type));
 }
@@ -32,6 +35,8 @@ std::string_view architecture_name(Architecture architecture) noexcept {
         return "Qwen3_8FlashNextForCausalLM";
     case Architecture::Gemma4:
         return "Gemma4ForCausalLM";
+    case Architecture::DeepSeekV41:
+        return "DeepseekV41ForCausalLM";
     }
     return {};
 }

@@ -14,6 +14,8 @@ set(NINFER_CPU_TESTS
   ninfer_context_cost_measure_test
   ninfer_context_cost_test
   ninfer_cuda_error_test
+  ninfer_ds41_engram_hash_test
+  ninfer_ds41_vision_preprocess_test
   ninfer_gdn_replay_records_test
   ninfer_gemma4_image_test
   ninfer_gemma4_tool_parser_test
@@ -29,6 +31,8 @@ set(NINFER_CPU_TESTS
   ninfer_media_acquire_test
   ninfer_media_decode_test
   ninfer_metrics_test
+  ninfer_mx_formats_test
+  ninfer_mxfp4_cpu_test
   ninfer_openai_responses_store_test
   ninfer_openai_responses_test
   ninfer_openai_schema_test
@@ -56,6 +60,11 @@ set(NINFER_CPU_TESTS
   ninfer_serve_options_test
   ninfer_tensor_test
   ninfer_tool_call_parser_test
+  ninfer_deepseek_v41_tokenizer_test
+  ninfer_deepseek_v41_prompt_test
+  ninfer_deepseek_v41_output_test
+  ninfer_deepseek_v41_constraint_test
+  ninfer_deepseek_v41_images_test
 )
 
 set_property(TEST ${NINFER_CPU_TESTS} APPEND PROPERTY LABELS cpu)

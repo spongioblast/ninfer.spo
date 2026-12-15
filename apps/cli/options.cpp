@@ -85,9 +85,11 @@ std::string usage_text(const char* argv0) {
            " <model.ninfer> (--prompt <text>|--messages <messages.json>)\n"
            "       [--max-context N] [--kv-capacity N|auto] [--prefill-chunk N] [--max-new N]\n"
            "       [--device N]\n"
-           "       [--kv-dtype bf16|int8|fp8|nvfp4|k8v4] [--spec mtp|dflash|dflash2 --draft-tokens "
+           "       [--kv-dtype bf16|int8|fp8|nvfp4|k8v4] [--experts gpu|hybrid] [--spec mtp|dspark|dflash|dflash2 --draft-tokens "
            "auto|N]\n"
-           "       [--lm-head-draft]\n"
+           "       [--draft-confidence F] [--expert-vram-mib N] [--expert-placement FILE]\n"
+           "       [--expert-cpu-threads N] [--engram-residency ram|disk] [--engram-cache-mib N]\n"
+           "       [--drafter FILE] [--lm-head-draft]\n"
            "       [--temperature F] [--top-p F] [--top-k N] [--min-p F]\n"
            "       [--presence-penalty F] [--frequency-penalty F] [--seed N] [--greedy]\n"
            "       [--stop-token-id N]... [--stop <text>]... [--reasoning-stop <text>]...\n"
@@ -162,6 +164,37 @@ Options parse_options(int argc, char** argv) {
             options.device = parse_device(value(arg));
         } else if (arg == "--kv-dtype") {
             options.kv_cache = parse_kv_cache(value(arg));
+        } else if (arg == "--experts") {
+            const std::string choice = value(arg);
+            if (choice == "gpu") {
+                options.experts = ExpertPlacement::Gpu;
+            } else if (choice == "hybrid") {
+                options.experts = ExpertPlacement::Hybrid;
+            } else {
+                throw std::invalid_argument("--experts must be gpu or hybrid");
+            }
+        } else if (arg == "--expert-vram-mib") {
+            options.deepseek.expert_vram_mib = parse_u32(value(arg), "expert-vram-mib", true);
+        } else if (arg == "--expert-placement") {
+            options.deepseek.expert_placement = value(arg);
+        } else if (arg == "--expert-cpu-threads") {
+            options.deepseek.expert_cpu_threads =
+                static_cast<int>(parse_u32(value(arg), "expert-cpu-threads", true));
+        } else if (arg == "--engram-residency") {
+            const std::string choice = value(arg);
+            if (choice == "ram") {
+                options.deepseek.engram = EngramResidency::Ram;
+            } else if (choice == "disk") {
+                options.deepseek.engram = EngramResidency::Disk;
+            } else {
+                throw std::invalid_argument("--engram-residency must be ram or disk");
+            }
+        } else if (arg == "--engram-cache-mib") {
+            options.deepseek.engram_cache_mib = parse_u32(value(arg), "engram-cache-mib", true);
+        } else if (arg == "--drafter") {
+            options.deepseek.drafter = value(arg);
+        } else if (arg == "--draft-confidence") {
+            product::parse_draft_confidence(value(arg), options.speculative);
         } else if (arg == "--spec") {
             options.speculative.backend = product::parse_speculative_backend(value(arg));
         } else if (arg == "--draft-tokens") {

@@ -46,22 +46,25 @@ struct Options {
     std::filesystem::path artifact;
     std::optional<std::filesystem::path> corpus;
     std::optional<std::filesystem::path> text;
+    std::optional<std::filesystem::path> ids;
     std::optional<std::filesystem::path> output;
     std::optional<std::filesystem::path> dump_topk;
     std::vector<ninfer::TokenId> prefix;
     std::uint32_t context               = 4096;
     std::uint32_t stride                = 2048;
+    std::uint32_t prefill_chunk         = 1024;
     int device                          = 0;
     ninfer::KvCacheStorage kv           = ninfer::KvCacheStorage::Fp8E4M3Row256;
+    ninfer::ExpertPlacement experts     = ninfer::ExpertPlacement::Gpu;
     bool quick                          = false;
     ninfer::product::LogLevel log_level = ninfer::product::LogLevel::Info;
 };
 
 std::string usage_text(const char* argv0) {
     return std::string("usage: ") + argv0 + " <model.ninfer> "
-           "(--corpus <manifest.json> [--quick] | --text <utf8-file>)\n"
-           "       [--context N] [--stride N] [--device N]\n"
-           "       [--kv-dtype bf16|int8|fp8|nvfp4|k8v4] [--output <directory>]\n"
+           "(--corpus <manifest.json> [--quick] | --text <utf8-file> | --ids <int32-file|dir>)\n"
+           "       [--context N] [--stride N] [--prefill-chunk N] [--device N]\n"
+           "       [--kv-dtype bf16|int8|fp8|nvfp4|k8v4] [--experts gpu|hybrid] [--output <directory>]\n"
            "       [--dump-topk <file>] [--prefix-ids <id,id,...>]\n"
            "       [--log-level trace|debug|info|warning|error|critical|off]\n";
 }
@@ -99,6 +102,19 @@ Options parse_options(int argc, char** argv) {
             out.corpus = std::filesystem::path(value("--corpus"));
         } else if (option == "--text") {
             out.text = std::filesystem::path(value("--text"));
+        } else if (option == "--ids") {
+            out.ids = std::filesystem::path(value("--ids"));
+        } else if (option == "--prefill-chunk") {
+            out.prefill_chunk = parse_integer<std::uint32_t>(value("--prefill-chunk"), "prefill chunk");
+        } else if (option == "--experts") {
+            const std::string_view placement = value("--experts");
+            if (placement == "gpu") {
+                out.experts = ninfer::ExpertPlacement::Gpu;
+            } else if (placement == "hybrid") {
+                out.experts = ninfer::ExpertPlacement::Hybrid;
+            } else {
+                usage_error("--experts must be gpu or hybrid");
+            }
         } else if (option == "--quick") {
             out.quick = true;
         } else if (option == "--context") {
@@ -143,10 +159,11 @@ Options parse_options(int argc, char** argv) {
             usage_error("unknown option: " + std::string(option));
         }
     }
-    if (out.corpus.has_value() == out.text.has_value()) {
-        usage_error("exactly one of --corpus and --text is required");
+    if (int{out.corpus.has_value()} + int{out.text.has_value()} + int{out.ids.has_value()} != 1) {
+        usage_error("exactly one of --corpus, --text, and --ids is required");
     }
     if (out.quick && !out.corpus) { usage_error("--quick requires --corpus"); }
+    if (out.prefill_chunk == 0) { usage_error("--prefill-chunk must be positive"); }
     if (out.context < 2 || out.stride == 0 || out.stride >= out.context) {
         usage_error("context/stride must satisfy context>=2 and 1<=stride<context");
     }
@@ -264,6 +281,8 @@ int run(const Options& options, const std::shared_ptr<spdlog::logger>& logger,
     engine_options.device           = options.device;
     engine_options.max_context = options.context + static_cast<std::uint32_t>(options.prefix.size());
     engine_options.kv_cache         = options.kv;
+    engine_options.prefill_chunk    = options.prefill_chunk;
+    engine_options.experts          = options.experts;
     engine_options.startup_observer = startup_log.observer();
     ninfer::Engine engine(std::move(engine_options));
     const ninfer::LoadSummary load = engine.load_summary();
@@ -271,16 +290,19 @@ int run(const Options& options, const std::shared_ptr<spdlog::logger>& logger,
 
     const Clock::time_point preflight_started = Clock::now();
     logger->info("preparing corpus");
-    CorpusSelection corpus = options.corpus
-                                 ? ninfer::perplexity::load_corpus(*options.corpus, options.quick)
-                                 : ninfer::perplexity::load_custom_text(*options.text);
+    CorpusSelection corpus = options.corpus ? ninfer::perplexity::load_corpus(*options.corpus, options.quick)
+                             : options.text ? ninfer::perplexity::load_custom_text(*options.text)
+                                            : ninfer::perplexity::load_token_ids(*options.ids);
     std::vector<EvaluationStream> streams;
     streams.reserve(corpus.streams.size());
     std::uint64_t total_scored_tokens = 0;
     std::uint64_t total_input_tokens  = 0;
     std::uint64_t total_windows       = 0;
     for (auto& source : corpus.streams) {
-        std::vector<ninfer::TokenId> tokens = engine.tokenize_text(source.text);
+        std::vector<ninfer::TokenId> tokens =
+            source.token_ids.empty()
+                ? engine.tokenize_text(source.text)
+                : std::vector<ninfer::TokenId>(source.token_ids.begin(), source.token_ids.end());
         if (tokens.size() < 2) {
             throw std::runtime_error("stream tokenized to fewer than two tokens: " + source.id);
         }
@@ -443,7 +465,8 @@ int run(const Options& options, const std::shared_ptr<spdlog::logger>& logger,
           {"context_tokens", options.context},
           {"stride_tokens", options.stride},
           {"prefix_ids", options.prefix},
-          {"prefill_chunk_tokens", 1024},
+          {"prefill_chunk_tokens", options.prefill_chunk},
+          {"experts", options.experts == ninfer::ExpertPlacement::Hybrid ? "hybrid" : "gpu"},
           {"score_tile_tokens", 1024},
           {"kv_dtype", kv_name(options.kv)}}},
         {"timing",

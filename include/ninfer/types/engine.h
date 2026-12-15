@@ -26,6 +26,24 @@ inline constexpr std::size_t kMaximumPromptMediaBytes = 256ULL << 20;
 inline constexpr std::size_t kDefaultMediaCacheBytes  = 1ULL << 30;
 inline constexpr std::size_t kDefaultMediaLiveBytes   = 2ULL << 30;
 
+// Where DeepSeek-V4.1 routed experts live. Hybrid keeps hot experts on the GPU.
+enum class ExpertPlacement : std::uint8_t { Gpu, Hybrid };
+
+// Engram table residency. Disk is accepted by the CLI and refused until the loader reads it.
+enum class EngramResidency : std::uint8_t { Ram, Disk };
+
+// DeepSeek-V4.1 placement. Zero or an empty path keeps the loader's own default.
+struct DeepSeekOptions {
+    std::uint32_t expert_vram_mib = 0;
+    std::filesystem::path expert_placement;
+    // Per NUMA node. Zero leaves one physical core free on each node when a node has at least
+    // four cores. HybridExperts still starts its pool on every core until it reads this.
+    int expert_cpu_threads = 0;
+    EngramResidency engram = EngramResidency::Ram;
+    std::uint32_t engram_cache_mib = 0;
+    std::filesystem::path drafter;
+};
+
 enum class KvCacheStorage : std::uint8_t {
     BFloat16,
     Int8Group64,
@@ -209,6 +227,8 @@ struct EngineOptions {
     std::uint32_t prefill_chunk        = 1024;
     KvCacheStorage kv_cache            = KvCacheStorage::BFloat16;
     SpeculativeOptions speculative;
+    ExpertPlacement experts = ExpertPlacement::Gpu;
+    DeepSeekOptions deepseek;
     std::size_t media_cache_bytes = kDefaultMediaCacheBytes;
     std::size_t media_live_bytes  = kDefaultMediaLiveBytes;
     // Zero selects a bounded worker count from the detected host concurrency.

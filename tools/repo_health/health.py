@@ -130,9 +130,14 @@ def layer_of(rel):
         return "flash_next"
     if rel.startswith("src/models/gemma4/"):
         return "gemma4"
+    if rel.startswith("src/models/deepseek_v41/"):
+        return "deepseek_v41"
     if rel.startswith("src/runtime/engine/"):
         return "engine"
     return ""
+
+
+MODEL_LAYERS = {"qwen3_5", "flash_next", "gemma4", "deepseek_v41"}
 
 
 def include_layer(header):
@@ -143,6 +148,8 @@ def include_layer(header):
         return "flash_next"
     if header.startswith("models/gemma4/"):
         return "gemma4"
+    if header.startswith("models/deepseek_v41/"):
+        return "deepseek_v41"
     if header.startswith("models/"):
         return "models"
     if header.startswith(("runtime/", "serve/", "product/", "text/", "artifact/")):
@@ -180,19 +187,15 @@ def cmd_layers(files):
         for match in INCLUDE.finditer(text):
             target = include_layer(match.group(1))
             bad = False
-            if owner == "core" and target in {"qwen3_5", "flash_next", "gemma4", "models", "above-core", "ops", "program"}:
+            if owner == "core" and target in MODEL_LAYERS | {"models", "above-core", "ops", "program"}:
                 bad = True
-            elif owner == "ops" and target in {"qwen3_5", "flash_next", "gemma4", "models", "above-core", "program"}:
+            elif owner == "ops" and target in MODEL_LAYERS | {"models", "above-core", "program"}:
                 bad = True
-            elif owner == "program" and target in {"qwen3_5", "flash_next", "gemma4", "models"}:
+            elif owner == "program" and target in MODEL_LAYERS | {"models"}:
                 bad = True
-            elif owner == "qwen3_5" and target in {"flash_next", "gemma4"}:
+            elif owner in MODEL_LAYERS and target in MODEL_LAYERS and target != owner:
                 bad = True
-            elif owner == "flash_next" and target in {"qwen3_5", "gemma4"}:
-                bad = True
-            elif owner == "gemma4" and target in {"qwen3_5", "flash_next"}:
-                bad = True
-            elif owner == "engine" and target in {"qwen3_5", "flash_next", "gemma4"} and "model_instance" not in rel and "registry" not in rel:
+            elif owner == "engine" and target in MODEL_LAYERS and "model_instance" not in rel and "registry" not in rel:
                 bad = True
             if bad:
                 finding = f"include {rel} -> {match.group(1)}"
@@ -280,7 +283,8 @@ def cmd_dupes(left, right):
                 line = raw.strip()
                 if len(line) <= 12 or line.startswith("//"):
                     continue
-                line = line.replace("qwen3_5", "MODEL").replace("qwen3_8_flash_next", "MODEL").replace("gemma4", "MODEL")
+                for model in ("qwen3_8_flash_next", "qwen3_5", "gemma4", "deepseek_v41"):
+                    line = line.replace(model, "MODEL")
                 lines.append(line)
             found.append((path.relative_to(ROOT).as_posix(), lines))
         return found
