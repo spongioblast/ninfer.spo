@@ -17,6 +17,25 @@ namespace {
 
 std::size_t align256(std::size_t n) { return (n + 255u) & ~std::size_t{255}; }
 
+int main_keep_rows(const Config& cfg) { return std::max(cfg.window, 0) + kMaxVerify; }
+
+// Two keeps on top of a full forward, so a slide always moves the kept rows by more than their
+// own length and the copy never overlaps.
+int main_window_rows(const Config& cfg, int max_seq, int max_batch) {
+    return std::min(max_seq, max_batch + 2 * main_keep_rows(cfg));
+}
+
+// The indexer scores compressed rows only, (pos + n) / ratio of an index-source layer.
+int index_compress_cap(const Config& cfg, int max_seq) {
+    const int last = max_seq + std::max(cfg.block_size, 1);
+    int cap = 0;
+    for (int layer = 0; layer < cfg.blocks(); ++layer) {
+        if (!cfg.is_index_source(layer)) { continue; }
+        cap = std::max(cap, kernels::compress_len_end(0, last, std::max(cfg.ratio_of(layer), 1)));
+    }
+    return cap;
+}
+
 struct Plan {
     Memory memory;
     std::vector<void*> rings;
@@ -104,7 +123,8 @@ Plan plan_storage(const Config& cfg, int max_seq, int max_batch, void* base) {
     const int max_k = std::max({dim, cfg.q_lora, cfg.heads * hd, ecols * edim, dim * static_cast<int>(cfg.targets.size()),
                                 cfg.intermediate, cfg.index_heads * cfg.index_dim});
     const int max_n = std::max({dim, cfg.heads * hd, (hc + 1) * dim, cfg.o_groups * cfg.o_lora, cfg.intermediate});
-    std::size_t scratch = kernels::indexer_workspace_bytes(n, cfg.index_heads, cfg.index_dim, max_seq);
+    std::size_t scratch =
+        kernels::indexer_workspace_bytes(n, cfg.index_heads, cfg.index_dim, index_compress_cap(cfg, max_seq));
     scratch = std::max(scratch, kernels::sparse_workspace_bytes(n, cfg.heads,
                                                                cfg.window + cfg.index_topk));
     scratch = std::max(scratch, kernels::router_workspace_bytes(n, std::max(cfg.experts, cfg.mtp_experts)));
@@ -118,7 +138,8 @@ Plan plan_storage(const Config& cfg, int max_seq, int max_batch, void* base) {
     m.scratch = take(scratch);
 
     const int targets = static_cast<int>(cfg.targets.size());
-    plan.main_hidden = take(static_cast<std::size_t>(max_seq) * targets * dim * bf);
+    plan.main_hidden =
+        take(static_cast<std::size_t>(main_window_rows(cfg, max_seq, n)) * targets * dim * bf);
     plan.rings.resize(static_cast<std::size_t>(cfg.blocks()));
     for (int layer = 0; layer < cfg.blocks(); ++layer) {
         const int slots = cfg.window + kMaxVerify;
@@ -177,6 +198,8 @@ SequenceState::SequenceState(LoadedModel& model, int max_seq, int max_batch, cud
     ring_dim_ = model.config.head_dim;
     index_dim_ = model.config.index_dim;
     main_row_bytes_ = model.config.targets.size() * static_cast<std::size_t>(model.config.hidden) * 2u;
+    main_capacity_ = main_window_rows(model.config, max_seq, max_batch_);
+    main_keep_ = main_keep_rows(model.config);
     main_layers_ = model.config.layers;
     snaps_.resize(sources.size());
     int floats = 0;
@@ -211,6 +234,33 @@ SequenceState::SequenceState(LoadedModel& model, int max_seq, int max_batch, cud
     }
 }
 
+void* SequenceState::main_rows_for_write(int start, int n, cudaStream_t stream) {
+    if (main_hidden == nullptr) { return nullptr; }
+    if (start == 0) { main_base_ = 0; }
+    if (start < main_base_ || n > main_capacity_) {
+        throw std::logic_error("main hidden rows are outside the window");
+    }
+    auto* base = static_cast<std::byte*>(main_hidden);
+    if (start + n - main_base_ > main_capacity_) {
+        const int from = std::max(start - main_keep_, main_base_);
+        if (start + n - from > main_capacity_ || from - main_base_ < start - from) {
+            throw std::logic_error("main hidden window is too small for this chunk");
+        }
+        CUDA_CHECK(cudaMemcpyAsync(base, base + static_cast<std::size_t>(from - main_base_) * main_row_bytes_,
+                                   static_cast<std::size_t>(start - from) * main_row_bytes_, cudaMemcpyDeviceToDevice,
+                                   stream));
+        main_base_ = from;
+    }
+    return base + static_cast<std::size_t>(start - main_base_) * main_row_bytes_;
+}
+
+const void* SequenceState::main_rows(int start, int n) const {
+    if (main_hidden == nullptr || start < main_base_ || n < 0 || start + n - main_base_ > main_capacity_) {
+        throw std::logic_error("main hidden rows are outside the window");
+    }
+    return static_cast<const std::byte*>(main_hidden) + static_cast<std::size_t>(start - main_base_) * main_row_bytes_;
+}
+
 PrefixCheckpoint capture_prefix(const SequenceState& state, int prefix_length, cudaStream_t stream) {
     if (prefix_length != state.length_) {
         throw std::invalid_argument("prefix snapshot must be taken at the sequence's current length");
@@ -228,9 +278,10 @@ PrefixCheckpoint capture_prefix(const SequenceState& state, int prefix_length, c
         out.regions.push_back({offset, bytes});
     };
     const std::size_t hd_bytes = static_cast<std::size_t>(state.ring_dim_) * 2u;
-    if (state.main_hidden != nullptr) {
-        const int main_from = state.ring_window_ > 0 ? std::max(prefix_length - state.ring_window_, 0) : 0;
-        add(static_cast<const std::byte*>(state.main_hidden) + static_cast<std::size_t>(main_from) * state.main_row_bytes_,
+    out.main_base = state.main_base_;
+    if (state.main_hidden != nullptr && prefix_length > state.main_base_) {
+        const int main_from = std::max(state.ring_window_ > 0 ? prefix_length - state.ring_window_ : 0, state.main_base_);
+        add(state.main_rows(main_from, prefix_length - main_from),
             static_cast<std::size_t>(prefix_length - main_from) * state.main_row_bytes_);
     }
     for (void* ring : state.rings) {
@@ -277,6 +328,7 @@ void restore_prefix(SequenceState& state, const PrefixCheckpoint& saved, cudaStr
     state.tokens = saved.tokens;
     state.image = saved.image;
     state.length_ = saved.length;
+    state.main_base_ = saved.main_base;
     state.undo_armed_ = false;
     state.undo_lo_ = saved.length;
     state.undo_hi_ = saved.length;

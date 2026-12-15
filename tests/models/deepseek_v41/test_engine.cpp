@@ -337,6 +337,42 @@ bool image_prompt(const std::filesystem::path& artifact, const std::filesystem::
     return ok;
 }
 
+// A prompt longer than the main_hidden window (batch cap 1024 plus two keeps) slides it during
+// prefill and decode, and a second turn restores a checkpoint taken after slides. Drafts read
+// the slid rows; the confidence gate makes the drafted/rounds counts depend on their values (one
+// row off changes them), so the printed counts and reply hash must match a full-size buffer.
+bool long_context_drafts(const std::filesystem::path& artifact, const std::int32_t* ids, int prefill) {
+    auto options = engine_options(artifact, true);
+    options.max_context = 4096;
+    options.kv_capacity = ninfer::KvCapacityPolicy::explicit_capacity(4096);
+    options.speculative.draft_confidence = 0.05F;
+    std::vector<ninfer::TokenId> prompt;
+    while (prompt.size() < 1500) { prompt.insert(prompt.end(), ids, ids + prefill); }
+    prompt.resize(1500);
+    ninfer::Engine engine(options);
+    std::uint64_t hash = 1469598103934665603ULL;
+    auto run = [&](std::vector<ninfer::TokenId> tokens) {
+        auto result = engine.generate(engine.prepare_tokens(std::move(tokens)), greedy(48));
+        for (const auto token : result.generated_token_ids) {
+            hash = (hash ^ static_cast<std::uint64_t>(token)) * 1099511628211ULL;
+        }
+        std::cout << " drafted " << result.speculative.drafted_tokens << " accepted "
+                  << result.speculative.accepted_tokens << " rounds " << result.speculative.rounds;
+        return result;
+    };
+    std::cout << "long context drafts";
+    const auto first = run(prompt);
+    std::vector<ninfer::TokenId> next = prompt;
+    next.insert(next.end(), first.generated_token_ids.begin(), first.generated_token_ids.end());
+    next.insert(next.end(), ids, ids + std::min(prefill, 40));
+    const auto second = run(next);
+    const bool ok = first.generated_token_ids.size() == 48 && second.generated_token_ids.size() == 48 &&
+                    second.reused_prompt_tokens >= prompt.size();
+    std::cout << " reused " << second.reused_prompt_tokens << " replies " << std::hex << hash << std::dec << "\n"
+              << (ok ? "ok   " : "FAIL ") << "long context drafts\n";
+    return ok;
+}
+
 // A turn that adds an image after a cached prompt reuses that prompt and decodes as a fresh run.
 bool image_turn_reuse(const std::filesystem::path& artifact, const std::filesystem::path& png) {
     std::string bytes;
@@ -591,6 +627,7 @@ int main() {
     if (!scripted_accept(artifact, ids, prefill_n)) { ok = false; }
     ninfer::models::deepseek_v41::set_draft_script({});
     if (!constrained_choice(artifact, ids, prefill_n)) { ok = false; }
+    if (!long_context_drafts(artifact, ids, prefill_n)) { ok = false; }
     const auto sample = base.parent_path() / "fixtures" / "vision" / "media" / "sample.png";
     if (!std::filesystem::exists(sample) || !image_prompt(artifact, sample)) { ok = false; }
     if (std::filesystem::exists(sample) && !image_turn_reuse(artifact, sample)) { ok = false; }

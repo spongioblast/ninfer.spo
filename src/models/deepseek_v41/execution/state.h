@@ -83,6 +83,7 @@ struct CheckpointRegion {
 // compressor states. Per-forward scratch is not kept.
 struct PrefixCheckpoint {
     int length                = 0;
+    int main_base             = 0;
     std::size_t storage_bytes = 0;
     std::vector<CheckpointRegion> regions;
     std::vector<std::byte> device;
@@ -121,6 +122,13 @@ public:
 
     void set_length(int n) { length_ = n; }
 
+    // main_hidden holds a window of positions starting at main_base_: one forward's rows plus the
+    // window + kMaxVerify rows before it, which is all a draft seed or a single draft reads.
+    // main_rows_for_write slides the window (copying those trailing rows to the front) when a
+    // forward at `start` would run past its end, and returns the row for `start`.
+    [[nodiscard]] void* main_rows_for_write(int start, int n, cudaStream_t stream);
+    [[nodiscard]] const void* main_rows(int start, int n) const;
+
 private:
     struct Snap {
         int offset = 0;
@@ -135,6 +143,9 @@ private:
     int ring_dim_     = 0;
     int index_dim_    = 0;
     std::size_t main_row_bytes_ = 0;
+    int main_base_     = 0;
+    int main_capacity_ = 0;
+    int main_keep_     = 0;
     int main_layers_  = 0;
     int undo_lo_      = 0;
     int undo_hi_      = 0;

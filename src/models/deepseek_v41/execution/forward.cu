@@ -201,6 +201,7 @@ void forward_chunk(LoadedModel& model, SequenceState& state, const ChunkRequest&
     nvtx::ScopedRange chunk_range(nvtx::Name::Ds41Chunk, n > 64 ? nvtx::Category::Prefill : nvtx::Category::Decode,
                                   static_cast<std::uint64_t>(n));
     begin_chunk_undo(state, request.start_pos, n);
+    void* main_rows = state.main_rows_for_write(request.start_pos, n, stream);
     if (model.experts != nullptr) {
         nvtx::ScopedRange step_range(nvtx::Name::Ds41OnStep, nvtx::Category::Moe);
         model.experts->on_step(n, stream);
@@ -280,8 +281,8 @@ void forward_chunk(LoadedModel& model, SequenceState& state, const ChunkRequest&
         const int slot = target_slot(cfg, layer_index);
         if (slot >= 0) {
             kernels::hc_mean(hidden, mem.mean, n, cfg.hc, cfg.hidden, stream);
-            exec::scatter_hidden(mem.mean, state.main_hidden, n, request.start_pos, slot,
-                                 static_cast<int>(cfg.targets.size()), cfg.hidden, stream);
+            exec::scatter_hidden(mem.mean, main_rows, n, 0, slot, static_cast<int>(cfg.targets.size()),
+                                 cfg.hidden, stream);
         }
         float* produced = pre == mem.pre0 ? mem.pre1 : mem.pre0;
         hidden = sublayer(model, state, layer, hidden, pre, produced, false, nullptr, 0, n, request.start_pos,
@@ -307,8 +308,7 @@ void forward_chunk(LoadedModel& model, SequenceState& state, const ChunkRequest&
     if (device_out != nullptr) {
         device_out->logit_rows = logit_rows;
         device_out->logits = mem.logits;
-        device_out->main_hidden = static_cast<unsigned char*>(state.main_hidden) +
-                                  static_cast<std::size_t>(request.start_pos) * cfg.targets.size() * cfg.hidden * 2u;
+        device_out->main_hidden = main_rows;
     }
     if (logits_host != nullptr) {
         CUDA_CHECK(cudaMemcpyAsync(logits_host, mem.logits,

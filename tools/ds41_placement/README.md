@@ -76,8 +76,8 @@ Remove-Item Env:NINFER_ROUTING_DUMP -ErrorAction SilentlyContinue
 .\scripts\serve_deepseek41.cmd
 ```
 
-Startup should print `expert_placement=...` and `hybrid experts: ready hot=4016 (70.3 GiB VRAM)`
-on a 96 GB card. You can also pass `--expert-placement PATH` instead of the environment variable.
+Startup should print `expert_placement=...` and `hybrid experts: ready hot=3613 (63.3 GiB VRAM)`
+on a 96 GB card at the launcher's 512k context. You can also pass `--expert-placement PATH` instead of the environment variable.
 
 ## Scoring
 

@@ -87,20 +87,20 @@ The artifact is a V3 `.ninfer` file built by the converters below. Each model ha
 python -m tools.convert --recipe deepseek_v41 --model /path/to/DeepSeek-V4.1-Flash-1214 --out deepseek_v41.ninfer
 ```
 
-**Serve.** Set `NINFER_MODEL` to `deepseek_v41.ninfer` and start `scripts/serve_deepseek41.cmd`. It runs on port 8014 with 512k context, DSpark drafts at `auto`, vision, streamed tool calls, 4096-token prefill chunks, and 28 CPU workers per NUMA node. 2,764 experts (48.4 GiB) sit in VRAM and 12,980 (227.3 GiB) in RAM, next to the 189 GiB Engram tables, so the process holds about 417 GiB of host memory. The 512k context state takes about 22 GiB of VRAM that 64k leaves to experts; `--max-context 65536` gives it back (4,016 experts, 70.3 GiB, in VRAM) and decodes 16–24% faster. Loading takes about 7 minutes from NVMe and about 40 minutes from a hard disk.
+**Serve.** Set `NINFER_MODEL` to `deepseek_v41.ninfer` and start `scripts/serve_deepseek41.cmd`. It runs on port 8014 with 512k context, DSpark drafts at `auto`, vision, streamed tool calls, 4096-token prefill chunks, and 28 CPU workers per NUMA node. 3,613 experts (63.3 GiB) sit in VRAM and 12,131 (212.4 GiB) in RAM, next to the 189 GiB Engram tables, so the process holds about 402 GiB of host memory. The 512k context state takes about 9 GiB of VRAM that 64k leaves to experts; `--max-context 65536` gives it back. Loading takes about 7 minutes from NVMe and about 40 minutes from a hard disk.
 
-**Placement.** `NINFER_EXPERT_PLACEMENT` decides which experts live in VRAM. It takes a `DS41RTS1` route-count file or a Hyperflare `knapsack.safetensors` ranking (the published one is for the 1017 weights). The figures below use a 1214 placement built from about 2,100 decode steps of captured code, prose, and agent sessions. On held-out sessions it halves the cold experts per step. Build one with [`tools/ds41_placement/`](tools/ds41_placement/README.md) (`capture_routes.py`, then `make_placement.py`); that README has the full command. Without a placement, the lowest expert ids stay in VRAM and decode drops to 36 / 27 / 33 tok/s for code / prose / agent.
+**Placement.** `NINFER_EXPERT_PLACEMENT` decides which experts live in VRAM. It takes a `DS41RTS1` route-count file or a Hyperflare `knapsack.safetensors` ranking (the published one is for the 1017 weights). The figures below use a 1214 placement built from about 2,100 decode steps of captured code, prose, and agent sessions. On held-out sessions it halves the cold experts per step. The 512k column uses a later one from about 5,200 decode steps, adding tool-calling turns cut from long agent sessions. Build one with [`tools/ds41_placement/`](tools/ds41_placement/README.md) (`capture_routes.py`, then `make_placement.py`); that README has the full command. Without a placement, the lowest expert ids stay in VRAM and decode drops to 36 / 27 / 33 tok/s for code / prose / agent.
 
-**Speed** with the launcher's flags at 64k context and that placement, measured 2026-12-15 (two runs, identical replies). Decode at the launcher's 512k is in the last column:
+**Speed** with the launcher's flags at 64k context and that placement, measured 2026-12-15 (two runs, identical replies). Decode at the launcher's 512k is in the last column (two runs):
 
 | Case | 64k | 512k |
 |---|---|---|
 | First token, 17-token prompt | 0.41 s | |
 | First token, image plus question (225 tokens) | 1.3 s | |
 | Prefill, 2k / 8k / 16k prompt | 1,078 / 1,535 / 1,905 tok/s (1.9 / 5.4 / 8.9 s) | |
-| Decode, code | 68.4 tok/s | 57.5 tok/s |
-| Decode, agent turn | 50.9 tok/s | 42.6 tok/s |
-| Decode, prose | 40.3 tok/s | 30.7 tok/s |
+| Decode, code | 68.4 tok/s | 53.0 / 56.4 tok/s |
+| Decode, agent turn | 50.9 tok/s | 46.6 / 46.8 tok/s |
+| Decode, prose | 40.3 tok/s | 33.9 / 36.2 tok/s |
 
 Decode is 256 greedy tokens, the median of three runs per prompt. A single decode step takes 28.8 ms and a DSpark verify step 37.7 ms, and DSpark accepts 1.4 to 3.8 tokens per round depending on the text. With the placement, each MoE layer sends about 2.6 experts per step to the CPU, against 8.7 without it.
 

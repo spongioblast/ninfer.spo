@@ -17,8 +17,7 @@ void project_main(const LoadedModel& model, SequenceState& state, int origin, in
                   cudaStream_t stream) {
     const Config& cfg = model.config;
     const LayerWeights& stage = model.weights.layers[static_cast<std::size_t>(cfg.layers)];
-    const auto* src = static_cast<const unsigned char*>(state.main_hidden) +
-                      static_cast<std::size_t>(origin) * cfg.targets.size() * cfg.hidden * 2u;
+    const void* src = state.main_rows(origin, rows);
     Memory& mem = state.memory;
     exec::linear_mxfp8(src, rows, stage.main_proj, 1, mem.wide, ops::mx::OutDType::BF16, mem.scratch, stream);
     kernels::rmsnorm(mem.wide, stage.main_norm, cfg.rms_eps, mem.main_x, rows, cfg.hidden, stream);
