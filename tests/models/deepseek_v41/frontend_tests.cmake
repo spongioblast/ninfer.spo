@@ -19,4 +19,8 @@ foreach(test IN LISTS DEEPSEEK_FRONTEND_TESTS)
     LIBRARIES ninfer_model_runtime ninfer::json)
   target_compile_definitions(${test} PRIVATE
     NINFER_DEEPSEEK_OFFICIAL="${DEEPSEEK_OFFICIAL_ROOT}")
+  # The official tokenizer and config are a local checkout, not part of the repository (CI has none).
+  if(NOT EXISTS "${DEEPSEEK_OFFICIAL_ROOT}/tokenizer.json")
+    set_tests_properties(${test} PROPERTIES DISABLED TRUE)
+  endif()
 endforeach()
