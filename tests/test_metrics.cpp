@@ -59,6 +59,8 @@ int main() {
     outcome.finish_reason                            = FinishReason::OutputLimit;
     outcome.metrics.total_seconds                    = 2.0;
     outcome.metrics.engine_timing.queue_wait_seconds = 0.1;
+    outcome.completion_tokens                        = 11;
+    outcome.metrics.generation_wall_seconds          = 0.5;
     std::vector<std::thread> writers;
     for (int i = 0; i < 4; ++i) {
         writers.emplace_back([&] {
@@ -87,6 +89,15 @@ int main() {
           "durations");
     check(final.find("ninfer_time_to_first_token_seconds_count 1\n") != std::string::npos,
           "request settlement must not count the first token again");
+    check(final.find("ninfer_request_decode_seconds_total 200.5\n") != std::string::npos &&
+              final.find("ninfer_request_decode_tokens_total 4010\n") != std::string::npos,
+          "decode time and tokens after the first must sum over settled requests");
+    outcome.completion_tokens = 1;
+    metrics.done(outcome);
+    check(metrics.render(running, false).find("ninfer_request_decode_tokens_total 4010\n") !=
+              std::string::npos,
+          "a one-token reply has no decode interval");
+    outcome.completion_tokens = 11;
     outcome.constraint = ConstraintObservation{.complete          = true,
                                                .terminated        = false,
                                                .cache             = ConstraintCacheAccess::Built,

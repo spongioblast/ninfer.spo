@@ -542,6 +542,46 @@ std::vector<std::size_t> Tokenizer::pretoken_ends(std::string_view text) const {
     return words_of(text);
 }
 
+std::vector<std::optional<std::uint32_t>>
+Tokenizer::prefix_lengths(std::string_view text, std::span<const TokenId> ids,
+                          std::span<const std::size_t> bytes) const {
+    std::vector<std::size_t> ends;
+    ends.reserve(ids.size());
+    std::size_t at = 0;
+    for (const TokenId id : ids) {
+        at += token_bytes(id).size();
+        ends.push_back(at);
+    }
+    std::vector<std::optional<std::uint32_t>> out;
+    out.reserve(bytes.size());
+    for (const std::size_t byte : bytes) {
+        const bool inside_char =
+            byte < text.size() && (static_cast<unsigned char>(text[byte]) & 0xC0U) == 0x80U;
+        if (byte > text.size() || inside_char) {
+            out.emplace_back();
+            continue;
+        }
+        if (byte == 0) {
+            out.emplace_back(0U);
+            continue;
+        }
+        const auto end = std::lower_bound(ends.begin(), ends.end(), byte);
+        if (end == ends.end() || *end != byte) {
+            out.emplace_back();
+            continue;
+        }
+        const auto count = static_cast<std::size_t>(end - ends.begin()) + 1;
+        if (count == ids.size() || is_added(ids[count - 1]) || is_added(ids[count])) {
+            out.emplace_back(static_cast<std::uint32_t>(count));
+            continue;
+        }
+        const auto prefix = encode(text.substr(0, byte));
+        const bool same = prefix.size() <= ids.size() && std::equal(prefix.begin(), prefix.end(), ids.begin());
+        out.push_back(same ? std::optional<std::uint32_t>(static_cast<std::uint32_t>(prefix.size())) : std::nullopt);
+    }
+    return out;
+}
+
 std::string_view Tokenizer::token_bytes(TokenId id) const {
     if (id < 0 || static_cast<std::size_t>(id) >= impl_->bytes.size() ||
         !impl_->valid[static_cast<std::size_t>(id)]) {

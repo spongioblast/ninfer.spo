@@ -80,6 +80,11 @@ void Metrics::done(const GenerationOutcome& outcome) {
     }
     requests_.duration.observe(outcome.metrics.total_seconds);
     requests_.queue.observe(outcome.metrics.engine_timing.queue_wait_seconds);
+    const double generation = outcome.metrics.generation_wall_seconds;
+    if (outcome.completion_tokens >= 2 && std::isfinite(generation) && generation > 0.0) {
+        requests_.decode_seconds += generation;
+        requests_.decode_tokens += static_cast<std::uint64_t>(outcome.completion_tokens - 1);
+    }
 }
 
 void Metrics::rejected() {
@@ -271,6 +276,12 @@ std::string Metrics::render(const RuntimeStats& stats, bool ready) const {
     }
     counter("response_failures_total", requests.response_failures, 0U,
             "Response rendering, storage or transport failures after generation settlement.");
+    counter("request_decode_seconds_total", requests.decode_seconds, 0.0,
+            "Settled requests' first-to-last output token wall time; decode speed is "
+            "request_decode_tokens_total over this, without queue, preparation or prefill.");
+    counter("request_decode_tokens_total", requests.decode_tokens, 0U,
+            "Settled requests' output tokens after the first, the intervals in "
+            "request_decode_seconds_total.");
     const auto histogram = [&](std::string_view name, const Histogram& value,
                                std::string_view help) {
         header(name, "histogram", help);

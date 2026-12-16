@@ -30,6 +30,12 @@ public:
     [[nodiscard]] std::string decode(std::span<const TokenId> ids, bool skip_special = false) const;
     // Exclusive ends of the pre-tokenizer words of `text` (added tokens are not split out).
     [[nodiscard]] std::vector<std::size_t> pretoken_ends(std::string_view text) const;
+    // For each byte, the length of encode(text[0, byte)) when it is a prefix of `ids`
+    // (= encode(text)), else nullopt (also inside a UTF-8 character). Read off `ids` where an added token borders the byte,
+    // since encode splits there anyway; any other byte re-encodes its prefix.
+    [[nodiscard]] std::vector<std::optional<std::uint32_t>>
+    prefix_lengths(std::string_view text, std::span<const TokenId> ids,
+                   std::span<const std::size_t> bytes) const;
 
     [[nodiscard]] std::string_view token_bytes(TokenId id) const;
     [[nodiscard]] bool is_special(TokenId id) const noexcept;

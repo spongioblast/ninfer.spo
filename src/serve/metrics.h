@@ -42,6 +42,8 @@ private:
         double constraint_matcher_seconds     = 0;
         std::uint64_t constraint_positions    = 0;
         std::uint64_t constraint_upload_bytes = 0;
+        double decode_seconds                 = 0;
+        std::uint64_t decode_tokens           = 0;
         Histogram ttft;
         Histogram duration;
         Histogram queue;

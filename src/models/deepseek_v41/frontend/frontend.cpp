@@ -101,15 +101,6 @@ void expect_id(const Json& root, const char* key, TokenId id) {
     }
 }
 
-std::optional<std::uint32_t> frontier_at(const Tokenizer& tokenizer, std::string_view text,
-                                         std::size_t byte, const std::vector<TokenId>& full) {
-    if (byte > text.size()) { return std::nullopt; }
-    const auto prefix = tokenizer.encode(text.substr(0, byte));
-    if (prefix.size() > full.size()) { return std::nullopt; }
-    if (!std::equal(prefix.begin(), prefix.end(), full.begin())) { return std::nullopt; }
-    return static_cast<std::uint32_t>(prefix.size());
-}
-
 } // namespace
 
 struct Frontend::Impl {
@@ -198,15 +189,17 @@ PreparedPrompt Frontend::prepare(PromptInput input, const PreparationControl& co
                            "prompt exceeds the context length");
     }
     const auto frontier_started = std::chrono::steady_clock::now();
+    std::vector<std::size_t> bytes = rendered.execution_bytes;
+    if (rendered.rewrite_byte) { bytes.push_back(*rendered.rewrite_byte); }
+    auto frontiers = impl_->tokenizer->prefix_lengths(rendered.text, tokens, bytes);
     std::optional<std::uint32_t> rewrite;
     if (rendered.rewrite_byte) {
-        rewrite = frontier_at(*impl_->tokenizer, rendered.text, *rendered.rewrite_byte, tokens);
+        rewrite = frontiers.back();
+        frontiers.pop_back();
     }
     std::vector<std::uint32_t> execution;
-    for (const std::size_t byte : rendered.execution_bytes) {
-        if (const auto frontier = frontier_at(*impl_->tokenizer, rendered.text, byte, tokens)) {
-            if (execution.empty() || execution.back() != *frontier) { execution.push_back(*frontier); }
-        }
+    for (const auto& frontier : frontiers) {
+        if (frontier && (execution.empty() || execution.back() != *frontier)) { execution.push_back(*frontier); }
     }
     const auto finished = std::chrono::steady_clock::now();
     PreparedPrompt prompt;
